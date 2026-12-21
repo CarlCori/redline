@@ -1,0 +1,511 @@
+// Headless smoke-тест: генерация мира + симуляция контроллера паркура.
+// Заглушка DOM-canvas для текстур.
+const fakeCtx = () => ({
+  fillStyle: '', strokeStyle: '', lineWidth: 0,
+  fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, setLineDash() {},
+});
+const fakeCanvas = () => ({ width: 0, height: 0, getContext: () => fakeCtx() });
+globalThis.document = { createElement: () => fakeCanvas() };
+
+const { World, setSeed } = await import('../src/world.js');
+setSeed(12345); // фиксированная карта — тесты воспроизводимы
+const { Player } = await import('../src/player.js');
+
+let failures = 0;
+const check = (name, cond, extra = '') => {
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`);
+  if (!cond) failures++;
+};
+
+const world = new World().build();
+console.log(`Коллайдеров: ${world.colliders.length}, зданий-высотников: ${world._tallBuildings.length}, зиплайнов: ${world.ziplines.length}`);
+check('коллизии сгенерированы', world.colliders.length > 500);
+check('зиплайны есть', world.ziplines.length > 0);
+
+// запрос к сетке
+const q = world.query(0, 0, 20, 20);
+check('spatial query работает', q.size > 0, `(${q.size})`);
+
+function makeInput(keys = {}, pressed = new Set()) {
+  return {
+    isDown: (c) => !!keys[c],
+    consume: (c) => { if (pressed.has(c)) { pressed.delete(c); return true; } return false; },
+  };
+}
+
+const p = new Player(world);
+const step = (dt = 1 / 60, inp = makeInput()) => p.update(dt, inp);
+
+// 1) стоит на земле
+for (let i = 0; i < 60; i++) step();
+check('стоит на земле', p.grounded && p.state === 'ground', `y=${p.pos.y.toFixed(2)}`);
+
+// 2) бежит вперёд (W)
+for (let i = 0; i < 180; i++) step(1 / 60, makeInput({ KeyW: true }));
+check('движение W', p.pos.z < world.spawn.z - 5, `z=${p.pos.z.toFixed(1)}`);
+
+// 3) спринт ускоряет
+const z0 = p.pos.z;
+for (let i = 0; i < 120; i++) step(1 / 60, makeInput({ KeyW: true, ShiftLeft: true }));
+check('спринт Shift', Math.hypot(p.vel.x, p.vel.z) > 6, `speed=${Math.hypot(p.vel.x, p.vel.z).toFixed(1)}`);
+
+// 4) прыжок
+step(1 / 60, makeInput({}, new Set(['Space'])));
+check('прыжок', p.state === 'air' && p.vel.y > 5, `vy=${p.vel.y.toFixed(1)}`);
+for (let i = 0; i < 120; i++) step();
+check('приземление после прыжка', p.grounded, `state=${p.state}`);
+
+// 5) забег по стене: телепорт к стене курса и бросок с скоростью
+p.pos.set(196, 0, 172); p.vel.set(0, 0, -8); p.yaw = 0; // вперёд = -z, в сторону стены
+p.rollT = 0; p.height = 1.8; p.state = 'air'; p.wallCooldown = 0;
+let wallState = false;
+for (let i = 0; i < 40 && !wallState; i++) {
+  step(1 / 60, makeInput({ KeyW: true }));
+  if (p.state === 'wall') wallState = true;
+}
+check('забег по стене', wallState, `state=${p.state}`);
+
+// 6) подъём по стене (W в стену) — энергия тратится, ноги поднимаются
+if (p.state === 'wall') {
+  const y0 = p.pos.y;
+  for (let i = 0; i < 60; i++) step(1 / 60, makeInput({ KeyW: true }));
+  check('подъём/энергия стены', p.energy < 3.5 || p.state !== 'wall', `energy=${p.energy.toFixed(2)} state=${p.state} y=${p.pos.y.toFixed(2)}`);
+}
+
+// 7) wall jump по Space
+p.state = 'air'; p.pos.set(196, 2, 171); p.vel.set(0, 0, -6); p.yaw = 0; p.rollT = 0; p.height = 1.8; p.wallCooldown = 0;
+for (let i = 0; i < 40 && p.state !== 'wall'; i++) step(1 / 60, makeInput({ KeyW: true }));
+if (p.state === 'wall') {
+  step(1 / 60, makeInput({}, new Set(['Space'])));
+  check('отрыв от стены (Space)', p.state === 'air' && p.vel.z > 2, `vz=${p.vel.z.toFixed(1)}`);
+} else {
+  check('отрыв от стены (Space)', false, 'не вошли в стену');
+}
+
+// 8) цепляние уступа при падении: падаем мимо платформы курса (172,196, top=1.2)
+p.pos.set(172, 2.4, 193.2); p.vel.set(0, -3, 0.5); p.state = 'air'; p.grounded = false;
+let hung = false;
+for (let i = 0; i < 40 && !hung; i++) { step(1 / 60, makeInput()); if (p.state === 'hang') hung = true; }
+check('цепляние за уступ', hung, `state=${p.state} y=${p.pos.y.toFixed(2)}`);
+
+// 9) подтягивание (W) — оказываемся наверху
+if (p.state === 'hang') {
+  let mangled = false;
+  for (let i = 0; i < 60 && !mangled; i++) {
+    step(1 / 60, makeInput({ KeyW: true }));
+    if (p.state === 'ground' && p.pos.y > 1.0) mangled = true; // встали наверх, не сорвавшись
+  }
+  check('подтягивание на уступ', mangled, `state=${p.state} y=${p.pos.y.toFixed(2)}`);
+}
+
+// 10) прыжок с уступа: выше и дальше
+p.state = 'hang';
+p.hang = { c: { top: 4 }, away: new (await import('three')).Vector3(0, 0, 1) };
+p.pos.set(172, 2.45, 193.5); p.vel.set(0, 0, 0); p.gripT = 5;
+step(1 / 60, makeInput({}, new Set(['Space'])));
+check('прыжок с уступа', p.state === 'air' && p.vel.y > 7 && p.vel.z > 3, `vy=${p.vel.y.toFixed(1)} vz=${p.vel.z.toFixed(1)}`);
+
+// 11) зиплайн: телепорт к линиям курса
+const zip = world.ziplines[0];
+const mid = zip.a.clone().addScaledVector(zip.dir, zip.len / 2);
+p.state = 'air'; p.pos.set(mid.x, mid.y - 1.6, mid.z); p.vel.set(0, 0, 0);
+step(1 / 60, makeInput({}, new Set(['KeyE'])));
+check('схватили зиплайн', p.state === 'zip');
+if (p.state === 'zip') {
+  const t0 = p.zip.t;
+  for (let i = 0; i < 60; i++) step(1 / 60, makeInput());
+  check('едем по зиплайну', p.state !== 'zip' || p.zip.t !== t0, `t=${p.zip ? p.zip.t.toFixed(2) : 'off'}`);
+  step(1 / 60, makeInput({}, new Set(['Space'])));
+  check('слетели с зиплайна', p.state === 'air');
+}
+
+// 12) кувырок при жёстком приземлении
+p.pos.set(world.spawn.x, 15, world.spawn.z); p.vel.set(0, -20, 0); p.state = 'air'; p.grounded = false;
+let rolled = false;
+for (let i = 0; i < 200 && !rolled; i++) { step(1 / 60, makeInput()); if (p.rollT > 0) rolled = true; }
+check('авто-кувырок при приземлении', rolled, `rollT=${p.rollT.toFixed(2)}`);
+
+// 13) веолт: бежим на низкую стену курса (150,200 top=1.1)
+p.rollT = 0; p.height = 1.8; // сбрасываем кувырок после теста 12
+p.pos.set(150, 0, 197); p.vel.set(0, 0, 6); p.yaw = Math.PI; p.state = 'ground'; p.grounded = true;
+let vaulted = false;
+for (let i = 0; i < 60 && !vaulted; i++) { step(1 / 60, makeInput({ KeyW: true })); if (p.state === 'vault') vaulted = true; }
+check('прыжок через препятствие (веолт)', vaulted, `state=${p.state}`);
+for (let i = 0; i < 60; i++) step(1 / 60, makeInput({ KeyW: true }));
+check('приземление на препятствии/за ним', p.pos.y >= 0.9 || p.grounded, `y=${p.pos.y.toFixed(2)}`);
+
+// 14) NaN-проверка позиции после всейsimуляции
+check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFinite(p.pos.y) && Number.isFinite(p.pos.z));
+
+// 15) коллизии: нет телепорта к дальней грани (P0-1)
+{
+  const w2 = new World().build();
+  w2.addBox(-25, -49, 25, 49, 135);
+  w2._buildGrid();
+  let maxJump = 0;
+  for (const depth of [1, 5, 12, 24, 40]) {
+    for (const dir of [1, -1]) {
+      const q = new Player(w2, makeInput());
+      q.pos.set(depth, 1, 0); q.vel.set(0.3 * dir, 0, 0); q.state = 'air';
+      const x0 = q.pos.x;
+      q._moveAndCollide(1 / 60);
+      maxJump = Math.max(maxJump, Math.abs(q.pos.x - x0));
+    }
+  }
+  check('нет телепорта при глубоком проникновении', maxJump < 1.5, `макс сдвиг ${maxJump.toFixed(2)} м`);
+
+  let blocked = true;
+  for (const spd of [4.6, 9.0]) {
+    const q = new Player(w2, makeInput());
+    q.pos.set(-28, 1, 0); q.vel.set(spd, 0, 0); q.state = 'air';
+    for (let i = 0; i < 120; i++) { q.vel.x = spd; q._moveAndCollide(1 / 60); }
+    if (q.pos.x > -24.9) blocked = false;
+  }
+  check('стены всё ещё блокируют', blocked);
+}
+
+
+// 16) зиплайны: все под гору, прибытие на кровлю (P0-2)
+{
+  const uphill = world.ziplines.filter(z => z.dir.y > 0).length;
+  check('все зиплайны идут под гору', uphill === 0, `${uphill} в гору`);
+  let street = 0, roof = 0, maxT = 0;
+  for (const z of world.ziplines) {
+    const q = new Player(world, makeInput({}, new Set(['KeyE'])));
+    q.pos.set(z.a.x, z.a.y - 1.6, z.a.z); q.vel.set(0, 0, 0); q.state = 'air';
+    q.update(1 / 60, makeInput({}, new Set(['KeyE'])));
+    if (q.state !== 'zip') { street++; continue; }
+    let t = 0;
+    while (q.state === 'zip' && t < 90) { q.update(1 / 60, makeInput()); t += 1 / 60; }
+    maxT = Math.max(maxT, t);
+    for (let i = 0; i < 120; i++) q.update(1 / 60, makeInput());
+    const onRoof = world.colliders.some((c) => c.t !== 'l' && q.pos.x > c.minX - 0.6 && q.pos.x < c.maxX + 0.6
+      && q.pos.z > c.minZ - 0.6 && q.pos.z < c.maxZ + 0.6
+      && Math.abs(q.pos.y - c.top) < 1.5 && q.grounded);
+    if (onRoof || (z.course && q.pos.y < 2)) roof++; else street++;
+  }
+  check('прибытие на кровле, не с улицы', street === 0 && roof > 50, `крыша ${roof}, улица ${street}`);
+  check('поездка не дольше 20 с', maxT < 20, `макс ${maxT.toFixed(1)} с`);
+}
+
+
+// 17) скатные крыши: подъём на конёк, нет «висячего» vault (P0-3)
+{
+  const roofs = world.colliders.filter(c => c.t === 'p');
+  check('скатные крыши есть', roofs.length > 20, `${roofs.length}`);
+  let climbed = 0, dangling = 0, n = Math.min(40, roofs.length);
+  for (let i = 0; i < n; i++) {
+    const r = roofs[i];
+    const q = new Player(world, makeInput({ KeyW: true }));
+    q.pos.set(r.x - r.hw * 0.85, r.eave + 0.05, r.z);
+    q.yaw = -Math.PI / 2;
+    q.state = 'ground'; q.grounded = true;
+    let peak = -99;
+    for (let k = 0; k < 300; k++) {
+      q.update(1 / 60, makeInput({ KeyW: true }));
+      peak = Math.max(peak, q.pos.y);
+      if (q.vault && q.state !== 'vault') dangling++;
+    }
+    if (peak >= r.peak - 0.4) climbed++;
+  }
+  check('подъём по скату до конька', climbed >= n * 0.8, `${climbed}/${n}`);
+  check('vault не остаётся висеть', dangling === 0, `${dangling} кадров`);
+}
+
+
+// 18) стамина реальна: повторный захват той же трубы не сбрасывает силы (P0-4)
+{
+  const pipes = world.colliders.filter(c => c.t === 'l' && c.top - c.bottom > 12);
+  check('высокие трубы есть', pipes.length > 3, `${pipes.length}`);
+  const c = pipes.sort((a, b) => b.top - a.top)[0];
+  const q = new Player(world, makeInput({ KeyW: true }));
+  q.pos.set(c.x + c.r + 0.4, c.bottom + 0.6, c.z); q.vel.set(0, 0, 0); q.state = 'air';
+  let grabs = 0, prev = 'air', top = -99;
+  for (let i = 0; i < 60 * 40; i++) {
+    q.update(1 / 60, makeInput({ KeyW: true }));
+    top = Math.max(top, q.pos.y);
+    if (prev !== 'climb' && q.state === 'climb') grabs++;
+    prev = q.state;
+    if (q.state === 'ground' && q.pos.y >= c.top - 0.3) break;
+  }
+  check('нельзя лезть ту же трубу бесконечно', grabs <= 2, `захватов ${grabs}`);
+  check('сила ограничивает подъём', top < (c.top - c.bottom) * 0.6, `поднялись на ${top.toFixed(1)} м из ${(c.top - c.bottom).toFixed(1)}`);
+}
+
+
+// 19) скорость не зависит от FPS (P0-5)
+{
+  const mk = (sprint) => makeInput({ KeyW: true, ...(sprint ? { ShiftLeft: true } : {}) });
+  const bad = [];
+  for (const fps of [24, 60, 144]) {
+    for (const [sprint, target] of [[false, 4.6], [true, 9.0]]) {
+      const q = new Player(world, mk(sprint));
+      q.pos.set(world.spawn.x, 0.05, world.spawn.z); q.vel.set(0, 0, 0);
+      q.state = 'ground'; q.grounded = true;
+      for (let i = 0; i < fps * 3; i++) q.update(1 / fps, mk(sprint));
+      const s = q._horizLen();
+      if (Math.abs(s - target) > 0.1) bad.push(`${fps}fps/${sprint ? 'спринт' : 'шаг'}=${s.toFixed(2)}`);
+    }
+  }
+  check('скорость одинакова на 24/60/144 fps', bad.length === 0, bad.join(', '));
+}
+
+
+// 20) спавн: R возвращает на курс, T — случайная точка (P0-6)
+{
+  const q = new Player(world, makeInput());
+  world.randomSpawn();
+  const away = Math.hypot(world.spawn.x - world.courseSpawn.x, world.spawn.z - world.courseSpawn.z);
+  q._respawn(true);
+  const citySpawn = Math.hypot(q.pos.x - world.courseSpawn.x, q.pos.z - world.courseSpawn.z);
+  q._respawn(false);
+  const back = Math.hypot(q.pos.x - world.courseSpawn.x, q.pos.z - world.courseSpawn.z);
+  check('T даёт точку в городе', citySpawn > 20, `${citySpawn.toFixed(0)} м от курса`);
+  check('R возвращает на курс', back < 1, `${back.toFixed(2)} м`);
+  check('случайный спавн вне курса', away > 20 || citySpawn > 20);
+}
+
+
+// 21) подкат быстрее бега и проходит под низкой перекладиной (P1-8)
+{
+  const bars = world.colliders.filter(c => c.bottom > 1 && c.bottom < 1.4 && c.top < 1.7);
+  check('низкие перекладины есть', bars.length >= 3, `${bars.length}`);
+  const b = bars[0];
+  const alongX = (b.maxX - b.minX) > (b.maxZ - b.minZ);
+  const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+  const keys = { KeyW: true, KeyC: true };
+  const pressed = new Set(['KeyC']); // C нажат один раз (edge-trigger)
+  const mk = () => makeInput(keys, pressed);
+  const q = new Player(world, mk());
+  if (alongX) { q.pos.set(cx, 0.05, cz - 9); q.yaw = Math.PI; } else { q.pos.set(cx - 9, 0.05, cz); q.yaw = -Math.PI / 2; }
+  q.vel.set(0, 0, 9); q.state = 'ground'; q.grounded = true;
+  for (let i = 0; i < 150; i++) q.update(1 / 60, mk());
+  const dist = alongX ? Math.abs(q.pos.z - cz) : Math.abs(q.pos.x - cx);
+  check('под подкатом перекладина проходима', dist > 3, `${cx.toFixed(0)},${cz.toFixed(0)}: остановились в ${dist.toFixed(1)} м`);
+}
+
+
+// 22) coyote time, буфер прыжка и осознанный захват трубы (P1-8)
+{
+  const keys = { KeyW: true };
+  const mk = (extra = new Set()) => makeInput(keys, extra);
+  // a) сорвались с края и прыгаем через 0.08 с
+  const a = new Player(world, mk());
+  a.pos.set(150, 0.05, 190); a.yaw = 0; a.vel.set(0, 0, 5); a.state = 'ground'; a.grounded = true;
+  let coyote = false;
+  for (let i = 0; i < 240; i++) {
+    const extra = i === 60 ? new Set(['Space']) : new Set();
+    a.update(1 / 60, mk(extra));
+    if (i > 62 && a.vel.y > 5) { coyote = true; break; }
+  }
+  check('coyote: прыжок сразу после схода с края', coyote);
+  // b) Space нажат заранее, перед приземлением
+  const b = new Player(world, makeInput());
+  b.pos.set(world.spawn.x, 3, world.spawn.z); b.vel.set(0, -6, 0); b.state = 'air';
+  let buf = false, fired = false;
+  for (let i = 0; i < 200; i++) {
+    const extra = (!fired && b.pos.y < 0.9) ? new Set(['Space']) : new Set();
+    if (extra.size) fired = true;
+    b.update(1 / 60, makeInput({}, extra));
+    if (fired && i > 5 && b.vel.y > 5) { buf = true; break; }
+  }
+  check('буфер прыжка срабатывает при приземлении', buf);
+  // c) пробег мимо трубы не хватает автоматически
+  const pipe = world.colliders.find(c => c.t === 'l' && c.bottom < 1);
+  const c2 = new Player(world, mk());
+  c2.pos.set(pipe.x + 0.6, 0.05, pipe.z); c2.yaw = Math.PI; c2.vel.set(0, 0, 6); c2.state = 'air';
+  let auto = false;
+  for (let i = 0; i < 60; i++) { c2.update(1 / 60, mk()); if (c2.state === 'climb') { auto = true; break; } }
+  check('труба хватает только при движении к ней', !auto);
+}
+
+
+// 23) чекпоинты курса: порядок и сброс (P1-9)
+{
+  world.resetCourse();
+  check('у курса есть чекпоинты', world.checkpoints.length >= 6, `${world.checkpoints.length}`);
+  let ok = true, why = '';
+  for (let i = 0; i < world.checkpoints.length; i++) {
+    const cp = world.checkpoints[world.cpIndex];
+    if (!world.passCheckpoint({ x: cp.x, y: cp.y + 1.2, z: cp.z })) { ok = false; why = `чекпоинт ${i + 1}`; break; }
+  }
+  check('чекпоинты проходятся по порядку', ok && world.cpIndex === world.checkpoints.length, why || `${world.cpIndex}`);
+  // мимо чекпоинта — не считается
+  world.resetCourse();
+  const far = world.checkpoints[0];
+  world.passCheckpoint({ x: far.x + 40, y: 1.2, z: far.z });
+  check('мимо чекпоинта не засчитывается', world.cpIndex === 0);
+  world.resetCourse();
+  check('resetCourse возвращает к старту', world.cpIndex === 0);
+}
+
+
+// 24) детерминизм по seed и граница мира (P3-13)
+{
+  setSeed(12345);
+  const a = new World().build();
+  setSeed(12345); // тот же seed — та же карта
+  const b = new World().build();
+  const same = a.colliders.length === b.colliders.length
+    && a.colliders[0].minX === b.colliders[0].minX
+    && a.colliders[0].top === b.colliders[0].top
+    && a.ziplines.length === b.ziplines.length;
+  check('одинаковый seed даёт одинаковую карту', same, `${a.colliders.length} / ${b.colliders.length}`);
+  setSeed(999);
+  const c = new World().build();
+  setSeed(12345);
+  check('другой seed — другая карта', c.colliders[0].minX !== a.colliders[0].minX || c.colliders.length !== a.colliders.length);
+  setSeed(12345);
+  // за краем мира нет пола — падаем и респавнимся
+  const q = new Player(world, makeInput());
+  q.pos.set(1200, 5, 0); q.vel.set(0, 0, 0); q.state = 'air'; q.grounded = false;
+  for (let i = 0; i < 60 * 20; i++) q.update(1 / 60, makeInput());
+  check('за краем мира игрок падает и респавнится', q.pos.y > -5 && Math.hypot(q.pos.x - world.courseSpawn.x, q.pos.z - world.courseSpawn.z) < 1, `y=${q.pos.y.toFixed(1)}`);
+}
+
+
+// 25) мало draw calls: статика слита по материалам (P3-12)
+{
+  let objs = 0, calls = 0;
+  world.group.traverse((o) => {
+    if (o.isMesh || o.isInstancedMesh || o.isLine || o.isLineSegments) {
+      objs++;
+      calls += (o.isMesh && Array.isArray(o.material) ? o.material.length : 1);
+    }
+  });
+  check('статика слита в мало объектов', objs < 200, `объектов ${objs}`);
+  check('draw calls в разумных пределах', calls < 200, `draw calls ~${calls}`);
+}
+
+
+// 26) тросы между высотками (P2-16)
+{
+  let high = 0, low = 0;
+  for (const z of world.ziplines) {
+    const h = Math.min(z.a.y, z.b.y);
+    if (h > 30) high++;
+    else if (h <= 12) low++;
+  }
+  check('тросы в основном между высотками', high >= 50, `высоких ${high}, низких ${low}`);
+}
+
+
+// 27) управление: руль не «мыльный», нет банни-хопа, wall-run по намерению
+{
+  const w2 = new World();
+  w2._buildGrid();
+  const inp = makeInput({ KeyW: 1, ShiftLeft: 1 });
+  const p = new Player(w2, inp);
+  p.pos.set(190, 0, 300); p.state = 'ground'; p.grounded = true; p.yaw = 0;
+  for (let i = 0; i < 120; i++) p.update(1 / 60, inp);
+  check('спринт 9 м/с', Math.abs(Math.hypot(p.vel.x, p.vel.z) - 9) < 0.2, Math.hypot(p.vel.x, p.vel.z).toFixed(2));
+  const x0 = p.pos.x, z0 = p.pos.z;
+  const idle = makeInput();
+  for (let i = 0; i < 60; i++) p.update(1 / 60, idle);
+  const drift = Math.hypot(p.pos.x - x0, p.pos.z - z0);
+  check('после отпускания клавиш почти остановка', drift < 1.5 && Math.hypot(p.vel.x, p.vel.z) < 0.2, `пробег ${drift.toFixed(2)} м`);
+
+  // банни-хоп: скорость не растёт выше спринта
+  const b = new Player(w2, makeInput());
+  b.pos.set(190, 0, 300); b.state = 'ground'; b.grounded = true; b.yaw = 0;
+  let maxS = 0;
+  const biPressed = new Set();
+  const bi = { isDown: (c) => ({ KeyW: 1, ShiftLeft: 1 })[c], consume: (c) => { if (biPressed.has(c)) { biPressed.delete(c); return true; } return false; } };
+  for (let i = 0; i < 240; i++) { if (i % 30 === 0) biPressed.add('Space'); b.update(1 / 60, bi); maxS = Math.max(maxS, Math.hypot(b.vel.x, b.vel.z)); }
+  check('банни-хоп не разгоняет выше спринта', maxS < 9.45, `макс ${maxS.toFixed(2)} м/с`);
+
+  // wall-run: вдоль стены не входит, при нажиме в стену — входит
+  w2.addBox(180, 300, 260, 301, 6);
+  w2._buildGrid();
+  const g = new Player(w2, makeInput({ KeyW: 1, ShiftLeft: 1 }));
+  g.pos.set(200, 0, 300.5); g.vel.set(9, 0, 0); g.state = 'ground'; g.grounded = true; g.yaw = -Math.PI / 2;
+  let grazed = false;
+  for (let i = 0; i < 120; i++) { g.update(1 / 60, makeInput({ KeyW: 1, ShiftLeft: 1 })); if (g.state === 'wall') grazed = true; }
+  check('скольжение вдоль стены не сбрасывает на стену', !grazed, `state ${g.state}`);
+  const d = new Player(w2, makeInput({ KeyW: 1, ShiftLeft: 1 }));
+  d.pos.set(220, 0, 299.0); d.vel.set(9, 0, 0); d.state = 'ground'; d.grounded = true; d.yaw = Math.PI;
+  let pressed = false;
+  for (let i = 0; i < 150; i++) { d.update(1 / 60, makeInput({ KeyW: 1, ShiftLeft: 1 })); if (d.state === 'wall') pressed = true; }
+  check('забег по стене при нажиме в неё работает', pressed, `state ${d.state}`);
+}
+
+
+// 28) все зиплайны: взять с крыши, доехать, остаться на кровле (P0-1)
+{
+  let grab = 0, land = 0, fell = 0, far = 0;
+  for (const z of world.ziplines) {
+    const A = world.colliders.find((c) => c.t !== 'l'
+      && z.aIn.x > c.minX - 3 && z.aIn.x < c.maxX + 3
+      && z.aIn.z > c.minZ - 3 && z.aIn.z < c.maxZ + 3
+      && Math.abs(z.aIn.y - c.top) < 1.5);
+    if (!A) continue;
+    const dx = z.a.x - z.aIn.x, dz = z.a.z - z.aIn.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const q = new Player(world, makeInput());
+    q.pos.set(z.aIn.x + (dx / d) * Math.min(d, 1.2), A.top + 0.05, z.aIn.z + (dz / d) * Math.min(d, 1.2));
+    q.vel.set(0, 0, 0); q.state = 'ground'; q.grounded = true;
+    const hand = q.pos.clone(); hand.y += 1.6; // pos — THREE.Vector3
+    const near = world.nearestZip(hand);
+    if (!near || near.dist > 2.8) { far++; continue; }
+    grab++;
+    const inp = makeInput({}, new Set(['KeyE']));
+    q.update(1 / 60, inp);
+    if (q.state !== 'zip') continue;
+    for (let i = 0; i < 1800 && q.state === 'zip'; i++) q.update(1 / 60, inp);
+    for (let i = 0; i < 180; i++) q.update(1 / 60, inp);
+    const onRoof = world.colliders.some((c) => c.t !== 'l' && q.pos.x > c.minX - 0.5 && q.pos.x < c.maxX + 0.5
+      && q.pos.z > c.minZ - 0.5 && q.pos.z < c.maxZ + 0.5 && Math.abs(q.pos.y - c.top) < 1.5 && q.grounded);
+    const street = z.course && q.pos.y < 1; // учебный зип в парке — приземление на землю
+    if (onRoof || street) land++; else if (q.pos.y < 1) fell++;
+  }
+  check('все зипы берутся с крыши', far === 0 && grab === world.ziplines.length, `взято ${grab}/${world.ziplines.length}, недосягаемо ${far}`);
+  check('после поездки остаёмся на кровле', fell === 0 && land === grab, `на кровле ${land}, упало ${fell}`);
+}
+
+
+// 29) перекладина: без C не пройти, с C — пройти; за край не цепляемся
+{
+  const mkC = (c) => {
+    const pressed = new Set(c ? ['KeyC'] : []);
+    return {
+      isDown: (k) => (k === 'KeyC' ? !!c : k === 'KeyW' || k === 'ShiftLeft'),
+      consume: (k) => { if (pressed.has(k)) { pressed.delete(k); return true; } return false; },
+    };
+  };
+  const tryBar = (c) => {
+    const q = new Player(world, mkC(c));
+    q.pos.set(190, 0, 210); q.vel.set(0, 0, -6); q.state = 'ground'; q.grounded = true;
+    const inp = mkC(c);
+    for (let i = 0; i < 300; i++) q.update(1 / 60, inp); // C нажато один раз в начале
+    return q.pos.z;
+  };
+  const without = tryBar(false);
+  check('без C перекладину не пройти', without > 204.55, `z ${without.toFixed(2)}`);
+  const withC = tryBar(true);
+  check('с C перекладина проходится подкатом', withC < 204.55, `z ${withC.toFixed(2)}`);
+  const bar = world.colliders.find((c) => c.noMantle);
+  check('перекладины помечены noMantle', !!bar, bar ? `top ${bar.top}` : 'нет');
+}
+
+// 30) маршрут «крыши»: 8 точек, все на кровлях
+{
+  const w3 = new World();
+  setSeed(12345);
+  w3.build();
+  w3.setRoute('roofs');
+  check('маршрут крыш — 8 чекпоинтов', w3.checkpoints.length === 8, String(w3.checkpoints.length));
+  let off = 0;
+  for (const cp of w3.roofRoute) {
+    if (cp.y < 1) continue; // старт и финиш на площади
+    const on = w3.colliders.some((c) => c.t !== 'l' && c.minX - 1.5 < cp.x && c.maxX + 1.5 > cp.x
+      && c.minZ - 1.5 < cp.z && c.maxZ + 1.5 > cp.z && Math.abs(cp.y - c.top) < 2);
+    if (!on) off++;
+  }
+  check('точки маршрута крыш — на кровлях', off === 0, `вне кровли ${off}`);
+  w3.setRoute('course');
+  check('возврат к курсу — 9 чекпоинтов', w3.checkpoints.length === 9, String(w3.checkpoints.length));
+}
+
+
+console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
+process.exit(failures === 0 ? 0 : 1);

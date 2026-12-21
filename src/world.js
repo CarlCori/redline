@@ -1,0 +1,759 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+
+// ---------------------------------------------------------------------------
+// Город 2x2 км: кварталы 125 м (дорога 15 м + блок 110 м), от 1-этажных домов
+// до небоскрёбов ~320 м. Коллизии: точные AABB-боксы + вертикальные цилиндры,
+// broadenphase — равномерная сетка.
+// ---------------------------------------------------------------------------
+
+// детерминированный ГСЧ (xorshift32) — карта воспроизводима по ?seed=
+let _seed = (Date.now() % 1000000) | 1;
+export function setSeed(v) { _seed = (Math.abs(v | 0) % 1000000) || 1; }
+export function getSeed() { return _seed; }
+function rnd() {
+  _seed ^= _seed << 13; _seed ^= _seed >>> 17; _seed ^= _seed << 5;
+  return ((_seed >>> 0) % 1000000) / 1000000;
+}
+const R = (a, b) => a + rnd() * (b - a);
+const CITY_HALF = 1000;
+const CELL = 125;
+const CELLS = 16;
+
+function facadeTexture(base, trim) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = base;
+  g.fillRect(0, 0, 256, 64);
+  // тайл = 12 м в ширину и ОДИН этаж (3 м) в высоту: 4 окна + межэтажная плита
+  for (let col = 0; col < 4; col++) {
+    const lit = rnd() < 0.22;
+    g.fillStyle = lit ? '#ffd27f' : (rnd() < 0.5 ? '#1c2733' : '#26313d');
+    g.fillRect(col * 64 + 12, 9, 40, 34);
+    g.fillStyle = 'rgba(255,255,255,0.08)';
+    g.fillRect(col * 64 + 12, 9, 40, 6);
+    g.fillStyle = trim;                       // рама/откос
+    g.fillRect(col * 64 + 10, 43, 44, 3);
+  }
+  g.fillStyle = trim;                          // плита перекрытия снизу этажа
+  g.fillRect(0, 52, 256, 5);
+  g.fillStyle = 'rgba(0,0,0,0.18)';
+  g.fillRect(0, 57, 256, 7);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function scaleBoxUVs(geo, w, h, d) {
+  // тайл фасада = 12 м по ширине и 3 м по высоте (один этаж)
+  const uv = geo.attributes.uv;
+  const scales = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+  for (let f = 0; f < 6; f++) {
+    const [su, sv] = scales[f];
+    const vu = f === 2 || f === 3 ? 12 : 3; // крыша/низ — по 12 м
+    for (let i = 0; i < 4; i++) {
+      const idx = f * 4 + i;
+      uv.setXY(idx, uv.getX(idx) * su / 12, uv.getY(idx) * sv / vu);
+    }
+  }
+  uv.needsUpdate = true;
+}
+
+export class World {
+  constructor() {
+    this.group = new THREE.Group();
+    this.colliders = [];
+    this.ziplines = [];
+    this.spawn = new THREE.Vector3(190, 0, 250);
+    this.spawnYaw = 0;
+    this.courseSpawn = new THREE.Vector3(190, 0, 250); // старт и респавн на курсе // смотрит на -Z, в сторону площади с курсом
+    this.grid = new Map();
+    this.cellSize = 50;
+    this._slabs = [];
+    this._trunks = [];
+    this._canopies = [];
+    this._tallBuildings = [];
+    this._manualZips = [];
+    this._zipAnchors = [];
+  }
+
+  _initBuckets() {
+    this._wallBuckets = new Map();
+    this._roofBucket = [];
+    // общие материалы: без них three.js создаёт новый по каждому мешу
+    this._ladderMat = new THREE.MeshLambertMaterial({ color: 0xc2cad4 });
+    this._pipeMat = new THREE.MeshLambertMaterial({ color: 0x8d959f });
+  }
+
+  build() {
+    this._initBuckets();
+    this._pickParks();
+    this._ground();
+    this._city();
+    this._course();
+    this._ziplines();
+    this._instancing();
+    this._mergeBuildings();
+    this._mergeStatic();
+    this._buildGrid();
+    this._buildRoutes();
+    return this;
+  }
+
+  _pickParks() {
+    this._parks = new Set();
+    for (let i = 0; i < CELLS; i++) {
+      for (let j = 0; j < CELLS; j++) {
+        if (i === 9 && j === 9) continue; // там площадь с курсом паркура
+        if (rnd() < 0.1) this._parks.add(i + ':' + j);
+      }
+    }
+  }
+
+  // ---------------- коллизии ----------------
+
+  addBox(minX, minZ, maxX, maxZ, top, bottom = 0, surf = 'asphalt') {
+    this.colliders.push({ t: 'b', minX, minZ, maxX, maxZ, bottom, top, surf });
+  }
+
+  addCylinder(x, z, r, top, bottom = 0) {
+    this.colliders.push({
+      t: 'c', x, z, r, bottom, top,
+      minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r,
+    });
+  }
+
+  // скатная крыша (одноэтажки): поверхность = конус с квадратным основанием
+  addRoofSlope(x, z, hw, hd, eave, peak) {
+    this.colliders.push({
+      t: 'p', x, z, hw, hd, eave, peak, surf: 'roof',
+      minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd,
+      bottom: eave, top: peak,
+    });
+  }
+
+  // труба или лестница на стене: по ней можно забраться на крышу
+  addClimber(x, z, bottom, top, ladder = false) {
+    const r = 0.34;
+    this.colliders.push({
+      t: 'l', x, z, r, bottom, top, surf: 'metal',
+      minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r,
+    });
+    if (ladder) {
+      const g = new THREE.BoxGeometry(0.5, top - bottom, 0.1);
+      const uv = g.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) * (top - bottom) / 0.5);
+      uv.needsUpdate = true;
+      const m = new THREE.Mesh(g, this._ladderMat);
+      m.position.set(x, (bottom + top) / 2, z);
+      this.group.add(m);
+    } else {
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, top - bottom, 8), this._pipeMat);
+      pipe.position.set(x, (bottom + top) / 2, z);
+      this.group.add(pipe);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.3), this._pipeMat);
+      cap.position.set(x, top + 0.06, z);
+      this.group.add(cap);
+    }
+  }
+
+  _buildGrid() {
+    const cs = this.cellSize;
+    for (let i = 0; i < this.colliders.length; i++) {
+      const c = this.colliders[i];
+      const x0 = Math.floor(c.minX / cs), x1 = Math.floor(c.maxX / cs);
+      const z0 = Math.floor(c.minZ / cs), z1 = Math.floor(c.maxZ / cs);
+      for (let x = x0; x <= x1; x++) {
+        for (let z = z0; z <= z1; z++) {
+          const key = x * 100000 + z;
+          let arr = this.grid.get(key);
+          if (!arr) { arr = []; this.grid.set(key, arr); }
+          arr.push(i);
+        }
+      }
+    }
+  }
+
+  query(minX, minZ, maxX, maxZ) {
+    const cs = this.cellSize;
+    const out = new Set();
+    const x0 = Math.floor(minX / cs), x1 = Math.floor(maxX / cs);
+    const z0 = Math.floor(minZ / cs), z1 = Math.floor(maxZ / cs);
+    for (let x = x0; x <= x1; x++) {
+      for (let z = z0; z <= z1; z++) {
+        const arr = this.grid.get(x * 100000 + z);
+        if (arr) for (const i of arr) out.add(this.colliders[i]);
+      }
+    }
+    return out;
+  }
+
+  // ---------------- земля ----------------
+
+  _ground() {
+    const S = 2048;
+    const c = document.createElement('canvas');
+    c.width = S; c.height = S;
+    const g = c.getContext('2d');
+    const px = (v) => (v + CITY_HALF) / (CITY_HALF * 2) * S;
+    const sc = S / (CITY_HALF * 2);
+
+    g.fillStyle = '#3a3d42'; // асфальт
+    g.fillRect(0, 0, S, S);
+
+    for (let i = 0; i < CELLS; i++) {
+      for (let j = 0; j < CELLS; j++) {
+        const x0 = -CITY_HALF + i * CELL, z0 = -CITY_HALF + j * CELL;
+        const isPark = this._parks.has(i + ':' + j);
+        // тротуар по периметру блока, затем внутренность
+        g.fillStyle = '#8f9296';
+        g.fillRect(px(x0 + 5), px(z0 + 5), (CELL - 10) * sc, (CELL - 10) * sc);
+        g.fillStyle = isPark ? '#4d7a43' : '#7d8085';
+        g.fillRect(px(x0 + 6.5), px(z0 + 6.5), (CELL - 13) * sc, (CELL - 13) * sc);
+        if (isPark) {
+          // травяная крапина, чтобы парк не был плоским пятном
+          const rx = px(x0 + 6.5), rz = px(z0 + 6.5);
+          const rw = (CELL - 13) * sc;
+          for (let k = 0; k < 900; k++) {
+            g.fillStyle = rnd() < 0.5 ? '#5b8c4c' : '#3f6636';
+            g.fillRect(rx + rnd() * rw, rz + rnd() * rw, 3, 3);
+          }
+        }
+      }
+    }
+
+    // разметка по осевым линиям дорог
+    g.strokeStyle = 'rgba(230,230,230,0.75)';
+    g.lineWidth = 2;
+    g.setLineDash([14, 18]);
+    for (let k = 0; k <= CELLS; k++) {
+      const L = px(-CITY_HALF + k * CELL);
+      g.beginPath(); g.moveTo(L, 0); g.lineTo(L, S); g.stroke();
+      g.beginPath(); g.moveTo(0, L); g.lineTo(S, L); g.stroke();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    const plane = new THREE.Mesh(
+      new THREE.PlaneGeometry(CITY_HALF * 2, CITY_HALF * 2),
+      new THREE.MeshLambertMaterial({ map: tex })
+    );
+    plane.rotation.x = -Math.PI / 2;
+    this.group.add(plane);
+  }
+
+  // ---------------- здания ----------------
+
+  _facadeMaterials() {
+    const variants = [
+      ['#8a94a0', '#5d6771'], ['#6d7b8c', '#46525f'],
+      ['#9a8f7f', '#6b6254'], ['#75808a', '#4c565f'],
+    ];
+    this._roofMat = new THREE.MeshLambertMaterial({ color: 0x3f4348 });
+    return variants.map(([base, trim]) =>
+      new THREE.MeshLambertMaterial({ map: facadeTexture(base, trim) }));
+  }
+
+  // вырезать группы граней из бокса (BoxGeometry: 6 групп по 6 индексов)
+  static _subGeo(geo, groups) {
+    const idx = [];
+    for (const g of groups) idx.push(...geo.index.array.slice(g * 6, g * 6 + 6));
+    const out = new THREE.BufferGeometry();
+    for (const name of Object.keys(geo.attributes)) out.setAttribute(name, geo.attributes[name].clone());
+    out.setIndex(idx);
+    return out;
+  }
+
+  _addBuilding(x, z, w, d, h, mats) {
+    h = Math.max(3, Math.round(h / 3) * 3); // кратно этажу — окна не режет крыша
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const mat = mats[Math.floor(rnd() * mats.length)];
+    // фасады и крыши сливаются в несколько мешей по материалам (draw calls ↓)
+    scaleBoxUVs(geo, w, h, d);
+    const walls = World._subGeo(geo, [0, 1, 4, 5]);
+    walls.translate(x, h / 2, z);
+    if (!this._wallBuckets.has(mat)) this._wallBuckets.set(mat, []);
+    this._wallBuckets.get(mat).push(walls);
+    const roof = World._subGeo(geo, [2]);
+    roof.translate(x, h / 2, z);
+    this._roofBucket.push(roof);
+    geo.dispose();
+
+    this.addBox(x - w / 2, z - d / 2, x + w / 2, z + d / 2, h, 0, 'roof'); // кровля здания
+    this.colliders[this.colliders.length - 1].roof = true; // крыша — точка маршрута
+
+    // архитектурные уступы (bands) — точки цепляния для восхождения наверх
+    if (h <= 4.5) {
+      // меньше двух этажей — скатная крыша: по ней можно забраться и прыгнуть к соседу
+      const rise = Math.min(3.2, Math.max(1.6, Math.min(w, d) * 0.28));
+      const geo = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, 1, false, Math.PI / 4);
+      geo.scale(w, rise, d);
+      const mesh = new THREE.Mesh(geo, this._roofMat);
+      mesh.position.set(x, h + rise / 2, z);
+      this.group.add(mesh);
+      this.addRoofSlope(x, z, w / 2, d / 2, h, h + rise);
+    }
+
+    // способ забраться на крышу
+    if (h >= 6 && h <= 12 && rnd() < 0.55) {
+      const side = rnd() < 0.5 ? 1 : -1;   // лестница на low-rise
+      this.addClimber(x + R(-w * 0.25, w * 0.25), z + side * (d / 2 + 0.22), 0, h - 0.35, true);
+    } else if (h > 12) {
+      if (rnd() < 0.45) {                   // трубы на высотках
+        const side = rnd() < 0.5 ? 1 : -1;
+        this.addClimber(x + side * (w / 2 + 0.14), z + R(-w * 0.22, w * 0.22), 0, h - 0.5, false);
+        if (rnd() < 0.4) {
+          const side2 = -side;
+          this.addClimber(x + side2 * (w / 2 + 0.14), z + R(-w * 0.22, w * 0.22), 0, h - 0.5, false);
+        }
+      }
+    }
+
+    if (h > 20) {
+      let y = 6;
+      while (y < h - 3) {
+        this._addSlab(x, z, w + 1.2, d + 1.2, y); // уступ ровно по линии этажа
+        y += 3 * (rnd() < 0.5 ? 3 : 4);   // 9 или 12 м
+      }
+    }
+    if (h > 35) {
+      this._tallBuildings.push({ x, z, top: h, hw: w / 2, hd: d / 2 });
+    }
+    if (h >= 6) {
+      this._zipAnchors.push({ x, z, top: h, hw: w / 2, hd: d / 2 });
+    }
+  }
+
+  _addSlab(x, z, w, d, top) {
+    const t = 0.22;
+    this._slabs.push({ x, y: top - t / 2, z, sx: w, sy: t, sz: d });
+    this.addBox(x - w / 2, z - d / 2, x + w / 2, z + d / 2, top, top - t);
+  }
+
+  _city() {
+    const mats = this._facadeMaterials();
+    for (let i = 0; i < CELLS; i++) {
+      for (let j = 0; j < CELLS; j++) {
+        const x0 = -CITY_HALF + i * CELL + 7.5;
+        const z0 = -CITY_HALF + j * CELL + 7.5;
+        const size = CELL - 15; // 110
+        if (i === 9 && j === 9) continue; // площадь с курсом паркура
+        const cx = x0 + size / 2, cz = z0 + size / 2;
+        const dc = Math.hypot(cx, cz);
+
+        if (this._parks.has(i + ':' + j)) { // парк
+          const n = Math.floor(R(14, 30));
+          for (let k = 0; k < n; k++) {
+            this._tree(x0 + R(4, size - 4), z0 + R(4, size - 4));
+          }
+          this._crates(x0 + R(10, size - 14), z0 + R(10, size - 14));
+          continue;
+        }
+
+        const place = (bx, bz, w, d, h) =>
+          this._addBuilding(bx, bz, Math.min(w, size), Math.min(d, size), h, mats);
+
+        if (dc < 380) {
+          // центр: небоскрёбы вплотную — между ними 7-10 м, прыжок с высокой крыши на соседнюю
+          if (rnd() < 0.45) {
+            place(cx, cz, size * R(0.72, 0.92), size * R(0.72, 0.92),
+                  Math.max(60, R(120, 320) * (1 - (dc / 380) * 0.4)));
+          } else {
+            const gap = R(7, 10), w = (size - gap) / 2;
+            place(x0 + w / 2, cz, w, size * R(0.8, 1.0),
+                  Math.max(60, R(100, 300) * (1 - (dc / 380) * 0.4)));
+            place(x0 + w + gap + w / 2, cz, w, size * R(0.8, 1.0),
+                  Math.max(50, R(70, 240) * (1 - (dc / 380) * 0.4)));
+          }
+        } else if (dc < 720) {
+          // среднеэтажки: сетка 2x2 с проходами 6-9 м
+          const gap = R(6, 9), w = (size - gap) / 2;
+          for (let a = 0; a < 2; a++) {
+            for (let b = 0; b < 2; b++) {
+              if (rnd() < 0.07) continue;
+              place(x0 + a * (w + gap) + w / 2, z0 + b * (w + gap) + w / 2, w, w, R(16, 85));
+            }
+          }
+          if (rnd() < 0.5) this._tree(x0 + R(2, size - 2), z0 + size + 1.5);
+        } else {
+          // окраина: низкие дома 3x2 с проходами 6-9 м
+          const gap = R(6, 9), w = (size - 2 * gap) / 3;
+          for (let a = 0; a < 3; a++) {
+            for (let b = 0; b < 2; b++) {
+              if (rnd() < 0.12) continue;
+              const floors = 1 + Math.floor(R(0, 2.4));
+              place(x0 + a * (w + gap) + w / 2, z0 + b * (w + gap) + w / 2, w, w, floors * 3);
+            }
+          }
+          if (rnd() < 0.6) this._tree(x0 + R(2, size - 2), z0 - 1.5);
+        }
+      }
+    }
+
+    // деревья вдоль дорог (ближе к центру)
+    for (let k = 0; k <= CELLS; k++) {
+      const L = -CITY_HALF + k * CELL;
+      if (Math.abs(L) > 620) continue;
+      for (let t = -960; t <= 960; t += 38) {
+        if (Math.abs(t) > 620) continue;
+        if (rnd() < 0.45) continue;
+        const off = 8.2 * (rnd() < 0.5 ? 1 : -1);
+        this._tree(L + off, t);
+        this._tree(t, L - off);
+      }
+    }
+  }
+
+  _tree(x, z) {
+    const h = R(2.6, 4.2);
+    this._trunks.push({ x, y: h / 2, z, sx: 1, sy: h, sz: 1 });
+    const r = R(1.4, 2.4);
+    this._canopies.push({
+      x, y: h + r * 0.7, z, sx: r, sy: r, sz: r,
+      color: new THREE.Color().setHSL(R(0.25, 0.36), R(0.4, 0.6), R(0.28, 0.42)),
+    });
+    this.addCylinder(x, z, 0.32, h); // ствол — точный цилиндр
+  }
+
+  _crates(x, z) {
+    const n = 2 + Math.floor(R(0, 2.4));
+    for (let i = 0; i < n; i++) {
+      const s = R(0.9, 1.2);
+      const cx = x + i * (s + 0.4), cz = z + R(-0.6, 0.6);
+      this._crate(cx, cz, s);
+    }
+  }
+
+  _crate(x, z, s) {
+    this._slabs.push({ x, y: s / 2, z, sx: s, sy: s, sz: s });
+    this.addBox(x - s / 2, z - s / 2, x + s / 2, z + s / 2, s);
+  }
+
+  // ---------------- учебный курс рядом со спавном ----------------
+
+  // маршрут по крышам: ближайшие крыши от площади курса
+  // слить все фасады/крыши в несколько мешей
+  _mergeBuildings() {
+    for (const [mat, list] of this._wallBuckets) {
+      const merged = mergeGeometries(list, false);
+      if (merged) this.group.add(new THREE.Mesh(merged, mat));
+    }
+    this._wallBuckets.clear();
+    if (this._roofBucket.length) {
+      const merged = mergeGeometries(this._roofBucket, false);
+      if (merged) this.group.add(new THREE.Mesh(merged, this._roofMat));
+    }
+    this._roofBucket = [];
+  }
+
+  // общий проход: слить все простые статичные меши по материалу
+  _mergeStatic() {
+    const buckets = new Map();
+    const kill = [];
+    const walk = (parent) => {
+      for (const child of [...parent.children]) {
+        if (child.isGroup) { walk(child); continue; }
+        if (!child.isMesh || child.isInstancedMesh || Array.isArray(child.material)) continue;
+        if (!['BoxGeometry', 'CylinderGeometry', 'ConeGeometry'].includes(child.geometry.type)) continue;
+        child.updateMatrixWorld(true);
+        const g = child.geometry.clone();
+        g.applyMatrix4(child.matrixWorld);
+        const key = child.material.uuid;
+        if (!buckets.has(key)) buckets.set(key, { mat: child.material, geos: [] });
+        buckets.get(key).geos.push(g);
+        kill.push(child);
+      }
+    };
+    walk(this.group);
+    for (const m of kill) m.parent.remove(m);
+    let made = 0;
+    for (const { mat, geos } of buckets.values()) {
+      const merged = mergeGeometries(geos, false);
+      if (merged) { this.group.add(new THREE.Mesh(merged, mat)); made++; }
+    }
+    return made;
+  }
+
+  _buildRoutes() {
+    const near = this.colliders
+      .filter(c => c.roof && c.top >= 7)
+      .map(c => ({ c, d: Math.hypot((c.minX + c.maxX) / 2 - 190, (c.minZ + c.maxZ) / 2 - 200) }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 6);
+    const pts = [{ x: 190, z: 200, y: 0, r: 6, hint: 'Старт маршрута по крышам' }];
+    for (const { c } of near) {
+      pts.push({ x: (c.minX + c.maxX) / 2, z: (c.minZ + c.maxZ) / 2, y: c.top, r: 5, hint: `Крыша ${c.top.toFixed(0)} м` });
+    }
+    pts.push({ x: 190, z: 200, y: 0, r: 6, hint: 'Финиш: вернись на площадь' });
+    this.roofRoute = pts;
+    this.courseRoute = this.checkpoints;
+  }
+
+  setRoute(name) {
+    this.route = name;
+    this.checkpoints = name === 'roofs' ? this.roofRoute : this.courseRoute;
+    this.resetCourse();
+  }
+
+  // пройден ли следующий чекпоинт курса
+  passCheckpoint(pos) {
+    const cp = this.checkpoints[this.cpIndex];
+    if (!cp) return false;
+    if (Math.hypot(pos.x - cp.x, pos.z - cp.z) < cp.r
+      && Math.abs(pos.y - (cp.y + 1.2)) < 2.6) {
+      this.cpIndex++;
+      return true;
+    }
+    return false;
+  }
+
+  resetCourse() { this.cpIndex = 0; }
+
+  _course() {
+    // площадь (i=9, j=9): внутренность x,z в [132.5, 242.5]
+    const wallMat = new THREE.MeshLambertMaterial({ color: 0x9aa0a8 });
+
+    const box = (x, y, z, sx, sy, sz, mat = wallMat) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+      m.position.set(x, y, z);
+      this.group.add(m);
+      this.addBox(x - sx / 2, z - sz / 2, x + sx / 2, z + sz / 2, y + sy / 2, y - sy / 2);
+    };
+
+    // 1) низкая стена для прыжка через препятствие (vault)
+    box(150, 0.55, 200, 7, 1.1, 0.5);
+    // 2) ящики для кувырка/веолта
+    this._crate(160, 205, 1.1);
+    this._crate(161.4, 205.3, 1.0);
+    this._crate(160.6, 205.1, 0.95); // верхний — приземление с кувырком
+    this._slabs[this._slabs.length - 1].y = 2.1 + 0.475;
+    // (пересоздаём коллайдер верха: проще добавить бокс поверх)
+    this.addBox(160.6 - 0.475, 205.1 - 0.475, 160.6 + 0.475, 205.1 + 0.475, 2.55, 2.1);
+
+    // 3) лестница платформ-уступов: цепляние + подтягивание + прыжки между ними
+    box(172, 0.6, 196, 4, 1.2, 4);
+    box(178, 1.3, 188, 3.4, 2.6, 3.4);
+    box(184, 2.0, 180, 3.4, 4.0, 3.4);
+
+    // 4) высокая стена для забга по стене и подъёма вверх
+    box(196, 4, 168, 12, 8, 1.5);
+    // уступ-полка на стене для практики цепляния
+    this._addSlab(196, 168, 13.2, 2.7, 5.0);
+
+    // 5) узкая балка на высоте (прыжок + приземление)
+    box(158, 2.85, 168, 14, 0.3, 0.7);
+
+
+    // низкие перекладины: под них нужно подкатиться (C), стоя не пройти
+    const bar = (cx, cz, alongX) => {
+      const t = 0.45, half = 5.5;
+      const before = this.colliders.length;
+      if (alongX) this.addBox(cx - half, cz - t, cx + half, cz + t, 1.55, 1.25);
+      else this.addBox(cx - t, cz - half, cx + t, cz + half, 1.55, 1.25);
+      this.colliders[before].noMantle = true; // перекладину нельзя перелезть или схватить за край — только подкат C
+      const m = new THREE.Mesh(new THREE.BoxGeometry(alongX ? half * 2 : t * 2, 0.3, alongX ? t * 2 : half * 2), this._roofMat);
+      m.position.set(cx, 1.4, cz);
+      this.group.add(m);
+    };
+    bar(190, 205, true);   // прямо на маршруте курса
+    bar(65, -125, true);
+    bar(-310, 190, false);
+    bar(430, -430, true);
+
+
+    // маршрут курса: чекпоинты для обучения и тайм-атака
+    this.cpIndex = 0;
+    this.route = 'course';
+    this.checkpoints = [
+      { x: 150, z: 200, y: 0, r: 3.5, hint: 'Перепрыгни низкую стену (беги вперёд)' },
+      { x: 161, z: 205, y: 0, r: 3.5, hint: 'Ящики: кувырок на жёстком приземлении' },
+      { x: 172, z: 196, y: 0, r: 3.0, hint: 'Уступы: подбеги и нажми W у борта' },
+      { x: 178, z: 188, y: 1.3, r: 3.0, hint: 'Выше: W подтягивается, Space — отпрыгнуть' },
+      { x: 184, z: 180, y: 2.0, r: 3.0, hint: 'Ещё выше — цепляйся за верхний уступ' },
+      { x: 190, z: 205, y: 0, r: 4.0, hint: 'Низкая перекладина: подкатись клавишей C' },
+      { x: 158, z: 168, y: 0, r: 4.0, hint: 'Балка на высоте: прыжок и приземление' },
+      { x: 196, z: 172, y: 0, r: 5.0, hint: 'Высокая стена: забег по стене (Shift + W у стены)' },
+      { x: 222, z: 158, y: 0, r: 5.0, hint: 'Финиш: зиплайн E между столбами' },
+    ];
+
+    // 6) столбы для зиплайна
+    const poleMat = new THREE.MeshLambertMaterial({ color: 0x555c66 });
+    const pole = (x, z, h) => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.45, h, 10), poleMat);
+      m.position.set(x, h / 2, z);
+      this.group.add(m);
+      this.addCylinder(x, z, 0.42, h);
+      return new THREE.Vector3(x, h - 0.25, z);
+    };
+    let a = pole(210, 215, 14);
+    let b = pole(234, 158, 11);
+    let aOn = { x: 210, z: 215, top: 14 }, bOn = { x: 234, z: 158, top: 11 };
+    if (b.y > a.y) { const t = a; a = b; b = t; const o = aOn; aOn = bOn; bOn = o; }
+    this._manualZips.push({ a, b, A: aOn, B: bOn, course: true }); // учебный: приземление на землю в парке
+  }
+
+  // ---------------- зиплайны ----------------
+
+  _ziplines() {
+    // между высокими зданиями
+    // сначала высотки: тросы между небоскрёбами, а не между одноэтажками
+    const tall = this._zipAnchors.slice().sort((p, q) => q.top - p.top);
+    const used = new Map();
+    const anchors = (A, B) => {
+      const dx = B.x - A.x, dz = B.z - A.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const ux = dx / len, uz = dz / len;
+      // расстояние до грани по лучу (опорная функция — не то, что нужно)
+      const edge = (o) => 1 / Math.max(Math.abs(ux) / o.hw, Math.abs(uz) / o.hd) + 0.4;
+      const eA = edge(A), eB = edge(B);
+      // якорь чуть выше кровли — с крыши его видно и можно взять
+      let a = new THREE.Vector3(A.x + ux * eA, A.top - 0.25, A.z + uz * eA);
+      let aOn = A;
+      let b = new THREE.Vector3(B.x - ux * eB, B.top - 0.25, B.z - uz * eB);
+      let bOn = B;
+      // всегда едем под гору: старший конец всегда a; здания меняются вместе с концами
+      if (b.y > a.y) { const t = a; a = b; b = t; const o = aOn; aOn = bOn; bOn = o; }
+      return { a, b, span: a.distanceTo(b), A: aOn, B: bOn };
+    };
+    let made = 0;
+    for (let i = 0; i < tall.length && made < 90; i++) {
+      if ((used.get(i) || 0) >= 2) continue;
+      const A = tall[i];
+      const cands = [];
+      for (let j = 0; j < tall.length; j++) {
+        if (i === j || (used.get(j) || 0) >= 2) continue;
+        const d = Math.hypot(A.x - tall[j].x, A.z - tall[j].z);
+        if (d < 22 || d > 115) continue;
+        if (Math.abs(A.top - tall[j].top) < 3) continue; // нужен перепад, иначе трос плоский
+        // тянем к высоткам: фантазия «небоскрёбы + тросы», а не между одноэтажками
+        const score = d - Math.min(A.top, tall[j].top) * 1.2;
+        cands.push([score, j]);
+      }
+      cands.sort((p, q) => p[0] - q[0]);
+      for (const [, j] of cands) {
+        const pair = anchors(A, tall[j]);
+        const { a, b, span, A: aOn, B: bOn } = pair; // концы и здания согласованы
+        if (span < 14 || span > 120) continue;
+        used.set(i, (used.get(i) || 0) + 1);
+        used.set(j, (used.get(j) || 0) + 1);
+        made++;
+        this._manualZips.push({ a, b, A: aOn, B: bOn });
+        break;
+      }
+    }
+
+    // создаём линии
+    const cableMat = new THREE.MeshLambertMaterial({ color: 0x59e0ec });
+    const anchorMat = new THREE.MeshLambertMaterial({ color: 0xffc14d });
+    const up = new THREE.Vector3(0, 1, 0);
+    for (const { a, b, A, B, course } of this._manualZips) {
+      const len = a.distanceTo(b);
+      if (len < 8) continue;
+      const dir = b.clone().sub(a).normalize();
+      // трос — тонкий цилиндр, а не hairline: его реально видно
+      const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, len, 6), cableMat);
+      cable.position.copy(a).add(b).multiplyScalar(0.5);
+      cable.quaternion.setFromUnitVectors(up, dir);
+      this.group.add(cable);
+      for (const p of [a, b]) {
+        const anchor = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), anchorMat);
+        anchor.position.copy(p);
+        this.group.add(anchor);
+      }
+      // точки приземления на кровлях (внутрь здания, на уровне крыши)
+      // точка приземления: 2.5 м внутрь контура крыши, на уровне кровли
+      const inward = (P, C, top) => {
+        const dx = C.x - P.x, dz = C.z - P.z;
+        const d = Math.hypot(dx, dz) || 1;
+        const k = Math.min(2.5, d);
+        return new THREE.Vector3(P.x + dx / d * k, top + 0.05, P.z + dz / d * k);
+      };
+      this.ziplines.push({ a, b, dir, len, aIn: inward(a, A, A.top), bIn: inward(b, B, B.top), course: !!course });
+    }
+  }
+
+  // ---------------- случайный спавн ----------------
+
+  _blocked(x, z, r = 0.9) {
+    for (const c of this.query(x - r, z - r, x + r, z + r)) {
+      if (c.top < 0.5 || c.bottom > 1.8) continue;
+      if (c.t === 'c') {
+        if (Math.hypot(x - c.x, z - c.z) < c.r + r) return true;
+      } else if (x > c.minX - r && x < c.maxX + r && z > c.minZ - r && z < c.maxZ + r) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // случайная точка на улице (середина дороги), чтобы не провалиться в здание
+  randomSpawn() {
+    for (let tries = 0; tries < 300; tries++) {
+      const axis = rnd() < 0.5;
+      const k = 1 + Math.floor(rnd() * (CELLS - 2));
+      const L = -CITY_HALF + k * CELL;
+      const t = R(-920, 920);
+      const x = axis ? L : t;
+      const z = axis ? t : L;
+      if (this._blocked(x, z)) continue;
+      this.spawn.set(x, 0.05, z);
+      this.spawnYaw = R(0, Math.PI * 2);
+      return this.spawn;
+    }
+    this.spawn.set(190, 0, 250);
+    this.spawnYaw = 0;
+    return this.spawn;
+  }
+
+  nearestZip(point) {
+    let best = null;
+    for (const zip of this.ziplines) {
+      const t = THREE.MathUtils.clamp(point.clone().sub(zip.a).dot(zip.dir), 0, zip.len);
+      const p = zip.a.clone().addScaledVector(zip.dir, t);
+      const d = point.distanceTo(p);
+      if (!best || d < best.dist) best = { zip, t, dist: d };
+    }
+    return best;
+  }
+
+  // ---------------- инстансинг уступов/деревьев ----------------
+
+  _instancing() {
+    const slabMat = new THREE.MeshLambertMaterial({ color: 0x6f7378 });
+    const slabMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), slabMat, this._slabs.length);
+    const m = new THREE.Matrix4();
+    this._slabs.forEach((s, i) => {
+      m.makeScale(s.sx, s.sy, s.sz);
+      m.setPosition(s.x, s.y, s.z);
+      slabMesh.setMatrixAt(i, m);
+    });
+    slabMesh.instanceMatrix.needsUpdate = true;
+    this.group.add(slabMesh);
+
+    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x5b4632 });
+    const trunkMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.3, 1, 7), trunkMat, this._trunks.length);
+    this._trunks.forEach((t, i) => {
+      m.makeScale(t.sx, t.sy, t.sz);
+      m.setPosition(t.x, t.y, t.z);
+      trunkMesh.setMatrixAt(i, m);
+    });
+    trunkMesh.instanceMatrix.needsUpdate = true;
+    this.group.add(trunkMesh);
+
+    const canopyMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const canopyMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), canopyMat, this._canopies.length);
+    this._canopies.forEach((t, i) => {
+      m.makeScale(t.sx, t.sy, t.sz);
+      m.setPosition(t.x, t.y, t.z);
+      canopyMesh.setMatrixAt(i, m);
+      canopyMesh.setColorAt(i, t.color);
+    });
+    canopyMesh.instanceMatrix.needsUpdate = true;
+    if (canopyMesh.instanceColor) canopyMesh.instanceColor.needsUpdate = true;
+    this.group.add(canopyMesh);
+  }
+}

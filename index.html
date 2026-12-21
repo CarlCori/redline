@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>REDLINE — городской паркур</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: 'Segoe UI', Arial, sans-serif; }
+    #app { width: 100%; height: 100%; }
+    canvas { display: block; }
+    #overlay {
+      position: fixed; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 14px;
+      background: rgba(8, 12, 18, 0.82); color: #e8eef5; cursor: pointer; z-index: 20;
+    }
+    #overlay h1 { font-size: 42px; letter-spacing: 6px; color: #ff5340; }
+    #overlay .sub { color: #9fb2c8; }
+    #overlay .keys { font-size: 13px; color: #c3d0dd; line-height: 1.7; columns: 2; column-gap: 40px; max-width: 640px; }
+    #overlay .keys b { color: #ffd27f; }
+    #overlay .start { margin-top: 8px; padding: 10px 26px; border: 1px solid #ff5340; color: #ff8a7a; border-radius: 6px; }
+    .hidden { display: none !important; }
+    #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; color: #e8eef5; }
+    #crosshair {
+      position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px;
+      border-radius: 50%; background: rgba(255,255,255,0.85); box-shadow: 0 0 4px rgba(0,0,0,0.6);
+    }
+    #stats { position: absolute; left: 16px; top: 14px; font-size: 13px; text-shadow: 0 1px 3px rgba(0,0,0,0.7); }
+    #state { font-size: 20px; font-weight: 600; color: #ffd27f; margin-bottom: 2px; }
+    #speed { font-size: 15px; color: #cfe0f0; }
+    #split { font-size: 14px; color: #8affc1; margin-top: 3px; }
+    #energyWrap { position: absolute; left: 16px; top: 86px; width: 180px; }
+    #energyLabel { font-size: 11px; color: #9fb2c8; margin-bottom: 3px; text-shadow: 0 1px 2px rgba(0,0,0,0.7); }
+    #energyBar { height: 8px; background: rgba(255,255,255,0.15); border-radius: 4px; overflow: hidden; }
+    #energyFill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff5340, #ffd27f); border-radius: 4px; }
+    #hint {
+      position: absolute; left: 50%; bottom: 22%; transform: translateX(-50%);
+      font-size: 16px; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,0.8);
+      background: rgba(10,14,20,0.55); padding: 6px 14px; border-radius: 6px;
+    }
+    #cpHint {
+      position: absolute; left: 50%; top: 96px; transform: translateX(-50%);
+      font-size: 15px; color: #cfe6ff; text-shadow: 0 1px 4px rgba(0,0,0,0.85);
+      background: rgba(10,14,20,0.5); padding: 5px 12px; border-radius: 6px;
+    }
+    #timer { position: absolute; right: 16px; top: 44px; font-size: 26px; font-weight: 700; color: #fff; text-shadow: 0 2px 4px #000; font-variant-numeric: tabular-nums; }
+    #finish { position: absolute; left: 50%; top: 26%; transform: translateX(-50%); text-align: center;
+      background: rgba(8,12,18,0.86); border: 1px solid #2b3a4a; border-radius: 10px; padding: 18px 28px; }
+    #finishTitle { font-size: 24px; font-weight: 700; color: #ffd27f; margin-bottom: 8px; }
+    #finishBody { font-size: 15px; color: #dbe6f0; line-height: 1.6; white-space: pre-line; }
+    .finHint { margin-top: 10px; font-size: 12px; color: #8fa2b4; }
+    #mute { position: absolute; right: 16px; top: 16px; font-size: 13px; color: #ffd27f; text-shadow: 0 1px 3px #000; }
+    #nav { position: absolute; top: 84px; left: 50%; transform: translateX(-50%); text-align: center; color: #ffc53d; font-weight: 600; }
+    #arrow { font-size: 26px; display: inline-block; transition: transform 0.08s linear; }
+    #navText { font-size: 13px; opacity: 0.85; }
+    .devNote { margin-top: 8px; font-size: 11.5px; color: #8fa2b4; }
+    @media (max-width: 700px), (max-height: 560px) {
+      #overlay { padding: 12px; }
+      #overlay h1 { font-size: 22px; }
+      #overlay .keys { font-size: 11px; line-height: 1.35; max-height: 42vh; overflow-y: auto; }
+      #controls { display: none; }
+      #nav { top: 62px; }
+      #timer { font-size: 20px; top: 38px; }
+      #energyWrap { width: 120px; }
+    }
+    #controls {
+      position: absolute; left: 16px; bottom: 14px; font-size: 11.5px; color: #b8c6d4;
+      line-height: 1.55; text-shadow: 0 1px 2px rgba(0,0,0,0.7);
+    }
+    #controls b { color: #ffd27f; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="hud">
+    <div id="crosshair"></div>
+    <div id="stats">
+      <div id="state">Земля</div>
+      <div id="speed">0 км/ч</div>
+      <div id="split" class="hidden"></div>
+    </div>
+    <div id="energyWrap">
+      <div id="energyLabel">ЭНЕРГИЯ СТЕН</div>
+      <div id="energyBar"><div id="energyFill"></div></div>
+    </div>
+    <div id="timer" class="hidden">0:00.0</div>
+    <div id="finish" class="hidden"><div id="finishTitle"></div><div id="finishBody"></div><div class="finHint">R — заново · 1 курс · 2 крыши</div></div>
+    <div id="mute" class="hidden">ЗВУК ВЫКЛ (M)</div>
+    <div id="nav" class="hidden"><div id="arrow">▲</div><div id="navText"></div></div>
+    <div id="hint" class="hidden"></div>
+    <div id="cpHint" class="hidden"></div>
+    <div id="controls">
+      <b>WASD</b> движение · <b>мышь</b> обзор · <b>Shift</b> ускорение · <b>Space</b> прыжок / отрыв от стены / спрыгнуть с уступа<br>
+      <b>W в стену</b> забег по стене · <b>W на стене</b> подъём вверх · <b>автомат</b> цепляние за уступ при падении · <b>W</b> подтягивание<br>
+      <b>автомат</b> прыжок через препятствие на бегу · <b>C</b> подкат · <b>E</b> зиплайн · <b>W</b> у трубы — лезть вверх · <b>M</b> звук · <b>R</b> респавн на курс · <b>T</b> случайная точка города
+    </div>
+  </div>
+  <div id="overlay">
+    <h1>REDLINE</h1>
+    <div class="sub">Паркур по городу 2×2 км — стены, уступы, зиплайны, небоскрёбы</div>
+    <div class="keys">
+      <div><b>WASD</b> — движение</div>
+      <div><b>Shift</b> — ускорение (бег)</div>
+      <div><b>Space</b> — прыжок, отрыв от стены, прыжок с уступа</div>
+      <div><b>W в стену</b> — забег по стене (ограничен энергией)</div>
+      <div><b>W на стене</b> — подъём по стене вверх</div>
+      <div><b>Падение к уступу</b> — автоматическое цепляние</div>
+      <div><b>W на уступе</b> — подтягивание</div>
+      <div><b>Низкое препятствие</b> — автоматический прыжок через (на бегу)</div>
+      <div><b>C</b> — подкат: скольжение на бегу, скорость гаснет постепенно</div>
+      <div>кувырок — автоматически при жёстком приземлении (камера переворачивается)</div>
+      <div><b>W у трубы / лестницы</b> — забраться на крышу (Space — отпрыгнуть)</div>
+      <div><b>Скатные крыши</b> — у одноэтажек можно перейти прямо на соседнюю</div>
+      <div><b>E</b> — схватить / отпустить зиплайн (тросы между крышами, <b>M</b> — звук вкл/выкл)</div>
+      <div><b>R</b> — респавн на курс · <b>1</b>/<b>2</b> — маршрут: курс / крыши</div>
+      <div><b>T</b> — случайная точка города (побегать по крышам)</div>
+    </div>
+    <div class="start">Кликните, чтобы играть</div>
+    <div class="devNote">Управление: клавиатура + мышь (тач и геймпад не поддерживаются)</div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
