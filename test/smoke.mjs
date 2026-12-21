@@ -514,9 +514,9 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
   const pressed = new Set(['KeyC']);
   const inp = { isDown: (k) => k === 'KeyW' || k === 'ShiftLeft',
     consume: (k) => { if (pressed.has(k)) { pressed.delete(k); return true; } return false; } };
-  for (let i = 0; i < 120; i++) q.update(1 / 60, inp);
-  const peak = Math.hypot(q.vel.x, q.vel.z);
-  check('подкат разгоняет до рывка', peak > 12 && peak < 16, `${peak.toFixed(1)} м/с`);
+  let peak = 0;
+  for (let i = 0; i < 120; i++) { q.update(1 / 60, inp); peak = Math.max(peak, Math.hypot(q.vel.x, q.vel.z)); }
+  check('подкат разгоняет до рывка', peak > 13 && peak < 15.5, `${peak.toFixed(1)} м/с`);
   for (let i = 0; i < 180; i++) q.update(1 / 60, inp);
   check('подкат заканчивается сам', !q.sliding && q.height > 1.5, `sliding ${q.sliding}, height ${q.height}`);
 }
