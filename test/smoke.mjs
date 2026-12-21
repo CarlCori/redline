@@ -507,5 +507,20 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
 }
 
 
+// 31) подкат заканчивается сам: таймер/скорость, а не только прыжок
+{
+  const q = new Player(world, makeInput({ KeyW: 1, ShiftLeft: 1 }));
+  q.pos.set(600, 0, 600); q.vel.set(0, 0, -9); q.state = 'ground'; q.grounded = true;
+  const pressed = new Set(['KeyC']);
+  const inp = { isDown: (k) => k === 'KeyW' || k === 'ShiftLeft',
+    consume: (k) => { if (pressed.has(k)) { pressed.delete(k); return true; } return false; } };
+  for (let i = 0; i < 120; i++) q.update(1 / 60, inp);
+  const peak = Math.hypot(q.vel.x, q.vel.z);
+  check('подкат разгоняет до рывка', peak > 12 && peak < 16, `${peak.toFixed(1)} м/с`);
+  for (let i = 0; i < 180; i++) q.update(1 / 60, inp);
+  check('подкат заканчивается сам', !q.sliding && q.height > 1.5, `sliding ${q.sliding}, height ${q.height}`);
+}
+
+
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);

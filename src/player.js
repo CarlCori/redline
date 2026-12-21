@@ -175,7 +175,8 @@ export class Player {
     if (this.sliding) {
       this.slideT -= dt;
       const sp = this._horizLen();
-      // подкат идёт до конца, отпускание C его не прерывает (только прыжок)
+      // подкат идёт до конца; отпускание C его не прерывает — только скорость, таймер или прыжок
+      if (sp < CFG.slideMinSpeed || this.slideT <= 0) this._endSlide();
       this.vel.x *= Math.max(0, 1 - CFG.slideDecay * dt);
       this.vel.z *= Math.max(0, 1 - CFG.slideDecay * dt);
       this.vel.y -= CFG.gravity * dt;

@@ -11,6 +11,8 @@ const app = document.getElementById('app');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -25,6 +27,18 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff2df, 1.15);
 sun.position.set(400, 700, 250);
 scene.add(sun);
+// тени в ограниченном радиусе вокруг игрока — дешёво и видно только рядом
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 420;
+const SHADOW_R = 70; // радиус зоны теней, м
+sun.shadow.camera.left = -SHADOW_R;
+sun.shadow.camera.right = SHADOW_R;
+sun.shadow.camera.top = SHADOW_R;
+sun.shadow.camera.bottom = -SHADOW_R;
+sun.shadow.bias = -0.0008;
+scene.add(sun.target);
 
 // ---------------- мир и игрок ----------------
 
@@ -32,6 +46,7 @@ scene.add(sun);
 const seedParam = new URLSearchParams(location.search).get('seed');
 if (seedParam !== null && seedParam !== '') setSeed(parseInt(seedParam, 10) || 1);
 const world = new World().build();
+world.group.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
 if (new URLSearchParams(location.search).get('route') === 'roofs') world.setRoute('roofs');
 scene.add(world.group);
 
@@ -144,6 +159,8 @@ function updateNav() {
 
 let splitT = 0;
 const splitEl = document.getElementById('split');
+const fpsEl = document.getElementById('fps');
+let fpsAcc = 0, fpsN = 0;
 let zipHintT = 0;
 function passCheckpoints() {
   if (!world.passCheckpoint(player.pos)) return;
@@ -302,6 +319,18 @@ function loop(now) {
   if (zipHintT > 0) { zipHintT -= dt; hint = 'E — схватить зиплайн'; }
   hintEl.textContent = hint;
   hintEl.classList.toggle('hidden', !hint);
+
+  // солнце и зона теней следуют за игроком
+  sun.position.set(player.pos.x + 120, player.pos.y + 200, player.pos.z + 80);
+  sun.target.position.set(player.pos.x, player.pos.y, player.pos.z);
+  sun.target.updateMatrixWorld();
+
+  // счётчик кадров (для замера FPS на реальной видеокарте)
+  fpsAcc += dt; fpsN++;
+  if (fpsAcc >= 0.5) {
+    fpsEl.textContent = `${Math.round(fpsN / fpsAcc)} FPS · ${renderer.info.render.calls} draw`;
+    fpsAcc = 0; fpsN = 0;
+  }
 
   renderer.render(scene, camera);
 }
