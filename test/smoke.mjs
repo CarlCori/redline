@@ -642,5 +642,37 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
 }
 
 
+// 34) декор кровли и стойки зиплайнов
+{
+  check('венткоробки/кондиционеры генерируются', world._propCount > 100, `${world._propCount}`);
+  check('стойки зиплайнов на кровлях', world._poles >= 150, `${world._poles}`);
+  const onPole = world.ziplines.filter((z) => !z.course && Math.abs(z.a.y - z.aTop - 2.6) < 0.01).length;
+  check('якорь на верху 2.6-метровой стойки', onPole > 60, `${onPole}`);
+
+  // запрыгнуть на венткоробку
+  const hvac = world.colliders.find((c) => c.t === 'b' && c.surf === 'roof' && c.bottom >= 9 && c.top - c.bottom < 2);
+  check('венткоробка есть', !!hvac);
+  if (hvac) {
+    const q = new Player(world, makeInput());
+    const cx = (hvac.minX + hvac.maxX) / 2, cz = (hvac.minZ + hvac.maxZ) / 2;
+    q.pos.set(cx, hvac.top + 0.5, cz); q.vel.set(0, 0, 0); q.state = 'air'; q.grounded = false;
+    for (let i = 0; i < 90; i++) q.update(1 / 60, makeInput());
+    check('приземление на венткоробке', q.grounded && Math.abs(q.pos.y - hvac.top) < 0.3,
+      `y ${q.pos.y.toFixed(2)} vs ${hvac.top.toFixed(2)}`);
+  }
+
+  // сверху водонапорной башни тоже можно стоять
+  const tank = world.colliders.find((c) => c.t === 'c' && c.r > 1.5 && Math.abs(c.top - c.bottom - 3.2) < 0.01);
+  check('водонапорная башня есть', !!tank);
+  if (tank) {
+    const q = new Player(world, makeInput());
+    q.pos.set(tank.x, tank.top + 0.5, tank.z); q.vel.set(0, 0, 0); q.state = 'air'; q.grounded = false;
+    for (let i = 0; i < 90; i++) q.update(1 / 60, makeInput());
+    check('стоять на баке башни можно', q.grounded && Math.abs(q.pos.y - tank.top) < 0.3,
+      `y ${q.pos.y.toFixed(2)} vs ${tank.top.toFixed(2)}`);
+  }
+}
+
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
+

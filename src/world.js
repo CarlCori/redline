@@ -25,26 +25,44 @@ const CITY_HALF = 1000;
 const CELL = 125;
 const CELLS = 16;
 
+// Тайл фасада: 12 м в ширину и 8 этажей (24 м) в высоту — 32 окна, каждое светится
+// независимо, поэтому зажжённые окна не выстраиваются колонной этаж-за-этажом.
 function facadeTexture(base, trim) {
   const c = document.createElement('canvas');
-  c.width = 256; c.height = 64;
+  c.width = 256; c.height = 256;
   const g = c.getContext('2d');
   g.fillStyle = base;
-  g.fillRect(0, 0, 256, 64);
-  // тайл = 12 м в ширину и ОДИН этаж (3 м) в высоту: 4 окна + межэтажная плита
-  for (let col = 0; col < 4; col++) {
-    const lit = rnd() < 0.22;
-    g.fillStyle = lit ? '#ffd27f' : (rnd() < 0.5 ? '#1c2733' : '#26313d');
-    g.fillRect(col * 64 + 12, 9, 40, 34);
-    g.fillStyle = 'rgba(255,255,255,0.08)';
-    g.fillRect(col * 64 + 12, 9, 40, 6);
-    g.fillStyle = trim;                       // рама/откос
-    g.fillRect(col * 64 + 10, 43, 44, 3);
+  g.fillRect(0, 0, 256, 256);
+  const warm = ['#ffd27f', '#f7c05a', '#ffe6ad'];
+  const cool = ['#cfe6ff', '#a9c9e8'];
+  for (let f = 0; f < 8; f++) {
+    const y0 = f * 32;
+    for (let col = 0; col < 4; col++) {
+      const lit = rnd() < 0.2;                        // ~20% окон горят
+      const ww = 30 + Math.floor(rnd() * 3) * 5;      // ширина окна varies
+      const x = col * 64 + 12 + (40 - ww) / 2;
+      if (lit) {
+        g.fillStyle = rnd() < 0.75 ? warm[Math.floor(rnd() * 3)] : cool[Math.floor(rnd() * 2)];
+      } else {
+        g.fillStyle = rnd() < 0.5 ? '#1c2733' : '#26313d';
+      }
+      g.fillRect(x, y0 + 5, ww, 17);
+      if (lit) {
+        g.fillStyle = 'rgba(255,255,255,0.14)';
+        g.fillRect(x, y0 + 5, ww, 3);
+        if (rnd() < 0.4) { g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(x, y0 + 14, ww, 8); }
+      } else {
+        g.fillStyle = 'rgba(255,255,255,0.06)';
+        g.fillRect(x, y0 + 5, ww, 3);
+      }
+      g.fillStyle = trim;
+      g.fillRect(x - 2, y0 + 22, ww + 4, 2);
+    }
+    g.fillStyle = trim;
+    g.fillRect(0, y0 + 26, 256, 3);
+    g.fillStyle = 'rgba(0,0,0,0.18)';
+    g.fillRect(0, y0 + 29, 256, 3);
   }
-  g.fillStyle = trim;                          // плита перекрытия снизу этажа
-  g.fillRect(0, 52, 256, 5);
-  g.fillStyle = 'rgba(0,0,0,0.18)';
-  g.fillRect(0, 57, 256, 7);
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -52,16 +70,17 @@ function facadeTexture(base, trim) {
   return tex;
 }
 
-function scaleBoxUVs(geo, w, h, d) {
-  // тайл фасада = 12 м по ширине и 3 м по высоте (один этаж)
+function scaleBoxUVs(geo, w, h, d, offU = 0, offV = 0) {
+  // тайл фасада = 12 м по ширине и 24 м по высоте (8 этажей); смещения — чтобы
+  // рисунок окон не совпадал у соседних зданий
   const uv = geo.attributes.uv;
   const scales = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
   for (let f = 0; f < 6; f++) {
     const [su, sv] = scales[f];
-    const vu = f === 2 || f === 3 ? 12 : 3; // крыша/низ — по 12 м
+    const vu = f === 2 || f === 3 ? 12 : 24; // крыша/низ — по 12 м
     for (let i = 0; i < 4; i++) {
       const idx = f * 4 + i;
-      uv.setXY(idx, uv.getX(idx) * su / 12, uv.getY(idx) * sv / vu);
+      uv.setXY(idx, uv.getX(idx) * su / 12 + offU, uv.getY(idx) * sv / vu + offV);
     }
   }
   uv.needsUpdate = true;
@@ -82,6 +101,8 @@ export class World {
     this._canopies = [];
     this._tallBuildings = [];
     this._manualZips = [];
+    this._poles = 0;      // стойки зиплайнов на кровлях
+    this._propCount = 0;   // венткоробки/кондиционеры/трубы на кровлях
     this._zipAnchors = [];
   }
 
@@ -91,6 +112,9 @@ export class World {
     // общие материалы: без них three.js создаёт новый по каждому мешу
     this._ladderMat = new THREE.MeshLambertMaterial({ color: 0xc2cad4 });
     this._pipeMat = new THREE.MeshLambertMaterial({ color: 0x8d959f });
+    this._hvacMat = new THREE.MeshLambertMaterial({ color: 0x9aa3ab });   // венткоробки/кондиционеры
+    this._tankMat = new THREE.MeshLambertMaterial({ color: 0x7d5c3c });   // бак водонапорной башни
+    this._legMat = new THREE.MeshLambertMaterial({ color: 0x4d545c });
   }
 
   build() {
@@ -125,9 +149,9 @@ export class World {
     this.colliders.push({ t: 'b', minX, minZ, maxX, maxZ, bottom, top, surf });
   }
 
-  addCylinder(x, z, r, top, bottom = 0) {
+  addCylinder(x, z, r, top, bottom = 0, surf = 'asphalt') {
     this.colliders.push({
-      t: 'c', x, z, r, bottom, top,
+      t: 'c', x, z, r, bottom, top, surf,
       minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r,
     });
   }
@@ -279,7 +303,8 @@ export class World {
     const geo = new THREE.BoxGeometry(w, h, d);
     const mat = mats[Math.floor(rnd() * mats.length)];
     // фасады и крыши сливаются в несколько мешей по материалам (draw calls ↓)
-    scaleBoxUVs(geo, w, h, d);
+    // случайное смещение рисунка: offV — целое число этажей, чтобы окна не резались
+    scaleBoxUVs(geo, w, h, d, rnd(), Math.floor(rnd() * 8) / 8);
     const walls = World._subGeo(geo, [0, 1, 4, 5]);
     walls.translate(x, h / 2, z);
     if (!this._wallBuckets.has(mat)) this._wallBuckets.set(mat, []);
@@ -291,6 +316,9 @@ export class World {
 
     this.addBox(x - w / 2, z - d / 2, x + w / 2, z + d / 2, h, 0, 'roof'); // кровля здания
     this.colliders[this.colliders.length - 1].roof = true; // крыша — точка маршрута
+
+    // декор и препятствия на кровле: венткоробки, кондиционеры, водонапорная башня
+    if (h >= 9) this._roofProps(x, z, w, d, h);
 
     // архитектурные уступы (bands) — точки цепляния для восхождения наверх
     if (h <= 4.5) {
@@ -414,6 +442,74 @@ export class World {
     }
   }
 
+  // Декор и препятствия на кровле: венткоробки, кондиционеры, водонапорная башня
+  // с лестницей. Всё — коллайдеры с поверхностью 'roof': на них можно запрыгнуть
+  // и спрыгнуть с них к соседней крыше, кровля перестаёт быть плоской.
+  _roofProps(x, z, w, d, h) {
+    const m = 1.8;                       // отступ от края кровли
+    const iw = w - m * 2, id = d - m * 2;
+    if (iw < 4 || id < 4) return;
+    const taken = [];
+    const free = (px, pz, pw, pd) => taken.every((t) =>
+      Math.abs(t.x - px) > (t.w + pw) / 2 + 0.6 || Math.abs(t.z - pz) > (t.d + pd) / 2 + 0.6);
+
+    // водонапорная башня — редко, только на просторной кровле
+    if (iw > 9 && id > 9 && rnd() < 0.16) {
+      const tx = x + R(-iw / 2 + 2.6, iw / 2 - 2.6), tz = z + R(-id / 2 + 2.6, id / 2 - 2.6);
+      const legH = 3.4, r = 1.9, tankH = 3.2, top = h + legH + tankH;
+      for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, legH, 0.22), this._legMat);
+        leg.position.set(tx + ox * (r - 0.3), h + legH / 2, tz + oz * (r - 0.3));
+        this.group.add(leg);
+      }
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.92, tankH, 12), this._tankMat);
+      tank.position.set(tx, h + legH + tankH / 2, tz);
+      this.group.add(tank);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 1.02, 0.7, 12), this._legMat);
+      cap.position.set(tx, top + 0.35, tz);
+      this.group.add(cap);
+      this.addCylinder(tx, tz, r, top, h + legH);            // сверху башни стоять можно
+      this.addCylinder(tx, tz, r * 0.9, h + legH, h);        // опоры — препятствие под баком
+      this.addClimber(tx + r + 0.2, tz, h, top - 0.3, true); // лестница по башне
+      taken.push({ x: tx, z: tz, w: r * 2 + 1, d: r * 2 + 1 });
+    }
+
+    // венткоробки и кондиционеры
+    const n = 1 + Math.floor(Math.min(iw, id) / 7);
+    for (let i = 0; i < n; i++) {
+      const kind = rnd();
+      const pw = kind < 0.45 ? 1.9 : 1.1;      // венткоробка или кондиционер
+      const pd = kind < 0.45 ? 1.4 : 0.8;
+      const ph = kind < 0.45 ? 1.15 : 0.8;
+      const px = x + R(-iw / 2 + pw / 2, iw / 2 - pw / 2);
+      const pz = z + R(-id / 2 + pd / 2, id / 2 - pd / 2);
+      if (!free(px, pz, pw, pd)) continue;
+      const box = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, pd), this._hvacMat);
+      box.position.set(px, h + ph / 2, pz);
+      this.group.add(box);
+      if (kind < 0.45) {                       // воронка вентиляции сверху
+        const vent = new THREE.Mesh(new THREE.CylinderGeometry(pw * 0.3, pw * 0.34, 0.35, 8), this._legMat);
+        vent.position.set(px, h + ph + 0.17, pz);
+        this.group.add(vent);
+      }
+      this.addBox(px - pw / 2, pz - pd / 2, px + pw / 2, pz + pd / 2, h + ph, h, 'roof');
+      this._propCount++;
+      taken.push({ x: px, z: pz, w: pw, d: pd });
+    }
+
+    // вентиляционная труба — декор, но на неё можно запрыгнуть
+    if (rnd() < 0.5) {
+      const px = x + R(-iw / 2, iw / 2), pz = z + R(-id / 2, id / 2);
+      if (free(px, pz, 0.5, 0.5)) {
+        const ph = R(0.8, 1.6);
+        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, ph, 8), this._pipeMat);
+        pipe.position.set(px, h + ph / 2, pz);
+        this.group.add(pipe);
+        this.addCylinder(px, pz, 0.2, h + ph, h, 'roof');
+      }
+    }
+  }
+
   _tree(x, z) {
     const h = R(2.6, 4.2);
     this._trunks.push({ x, y: h / 2, z, sx: 1, sy: h, sz: 1 });
@@ -486,7 +582,9 @@ export class World {
 
   _buildRoutes() {
     const near = this.colliders
-      .filter(c => c.roof && c.top >= 7)
+      // кровли без декора в центре: водонапорная башня не должна стоять на чекпоинте
+      .filter(c => c.roof && c.top >= 7
+        && this._clearLanding((c.minX + c.maxX) / 2, (c.minZ + c.maxZ) / 2, c.top))
       .map(c => ({ c, d: Math.hypot((c.minX + c.maxX) / 2 - 190, (c.minZ + c.maxZ) / 2 - 200) }))
       .sort((a, b) => a.d - b.d)
       .slice(0, 6);
@@ -616,10 +714,12 @@ export class World {
       // расстояние до грани по лучу (опорная функция — не то, что нужно)
       const edge = (o) => 1 / Math.max(Math.abs(ux) / o.hw, Math.abs(uz) / o.hd) + 0.4;
       const eA = edge(A), eB = edge(B);
-      // якорь чуть выше кровли — с крыши его видно и можно взять
-      let a = new THREE.Vector3(A.x + ux * eA, A.top - 0.25, A.z + uz * eA);
+      // якорь — на СТОЙКЕ внутри кровли, а не свисающий с края: подошёл к столбу,
+      // взял трос и поехал. Стойка стоит на кровле, якорь на её верху.
+      const POLE = 2.6;
+      let a = new THREE.Vector3(A.x + ux * (eA - 1.3), A.top + POLE, A.z + uz * (eA - 1.3));
       let aOn = A;
-      let b = new THREE.Vector3(B.x - ux * eB, B.top - 0.25, B.z - uz * eB);
+      let b = new THREE.Vector3(B.x - ux * (eB - 1.3), B.top + POLE, B.z - uz * (eB - 1.3));
       let bOn = B;
       // всегда едем под гору: старший конец всегда a; здания меняются вместе с концами
       if (b.y > a.y) { const t = a; a = b; b = t; const o = aOn; aOn = bOn; bOn = o; }
@@ -655,35 +755,72 @@ export class World {
     // создаём линии
     const cableMat = new THREE.MeshLambertMaterial({ color: 0x59e0ec });
     const anchorMat = new THREE.MeshLambertMaterial({ color: 0xffc14d });
+    const poleMat = new THREE.MeshLambertMaterial({ color: 0x555c66 });
     const up = new THREE.Vector3(0, 1, 0);
+    // стойка на кровле: труба + основание + крюк с тросом
+    const pole = (p, roofY) => {
+      this._poles++;
+      const h = p.y - roofY;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, h, 8), poleMat);
+      post.position.set(p.x, roofY + h / 2, p.z);
+      this.group.add(post);
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.08, 0.5), poleMat);
+      base.position.set(p.x, roofY + 0.04, p.z);
+      this.group.add(base);
+    };
     for (const { a, b, A, B, course } of this._manualZips) {
       const len = a.distanceTo(b);
       if (len < 8) continue;
       const dir = b.clone().sub(a).normalize();
       // трос — тонкий цилиндр, а не hairline: его реально видно
-      const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, len, 6), cableMat);
+      const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, len, 6), cableMat);
       cable.position.copy(a).add(b).multiplyScalar(0.5);
       cable.quaternion.setFromUnitVectors(up, dir);
       this.group.add(cable);
       for (const p of [a, b]) {
-        const anchor = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), anchorMat);
+        const anchor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), anchorMat);
         anchor.position.copy(p);
         this.group.add(anchor);
       }
+      // стойки ставим на кровли обоих зданий (учебный зип курса — на земле)
+      if (!course) { pole(a, A.top); pole(b, B.top); }
       // точки приземления на кровлях (внутрь здания, на уровне крыши)
       // точка приземления: 2.5 м внутрь контура крыши, на уровне кровли
+      // точка на кровле: идём внутрь от края, пока не найдём свободное место
+      // (иначе приземление прямо в венткоробку или под водонапорной башней)
       const inward = (P, C, top) => {
         const dx = C.x - P.x, dz = C.z - P.z;
         const d = Math.hypot(dx, dz) || 1;
+        const ux = dx / d, uz = dz / d;
+        const lim = Math.min(d - 0.6, 9);
+        for (let k = 2.2; k <= lim; k += 0.6) {
+          const px = P.x + ux * k, pz = P.z + uz * k;
+          if (this._clearLanding(px, pz, top)) return new THREE.Vector3(px, top + 0.05, pz);
+        }
         const k = Math.min(2.5, d);
-        return new THREE.Vector3(P.x + dx / d * k, top + 0.05, P.z + dz / d * k);
+        return new THREE.Vector3(P.x + ux * k, top + 0.05, P.z + uz * k);
       };
       // учебный зип курса: приземляемся на землю в парке, а не с 11 м в воздухе
       const bIn = course ? new THREE.Vector3(B.x + (B.x - b.x) / (Math.hypot(B.x - b.x, B.z - b.z) || 1) * 2, 0.05,
                                           B.z + (B.z - b.z) / (Math.hypot(B.x - b.x, B.z - b.z) || 1) * 2)
                          : inward(b, B, B.top);
-      this.ziplines.push({ a, b, dir, len, aIn: inward(a, A, A.top), bIn, course: !!course });
+      this.ziplines.push({ a, b, dir, len, aIn: inward(a, A, A.top), bIn, course: !!course,
+        aTop: A.top, bTop: B.top }); // кровли концов — стойки стоят на них
     }
+  }
+
+  // место на кровле свободно: нет декора (венткоробка, башня, труба) поверх
+  _clearLanding(px, pz, top) {
+    for (const c of this.colliders) {
+      if (c.roof || c.t === 'l') continue;                 // сама кровля и лестницы — не мешают
+      if (c.top < top - 0.3 || c.top > top + 2.4) continue;
+      if (c.t === 'c') {
+        if (Math.hypot(px - c.x, pz - c.z) < c.r + 0.8) return false;
+      } else if (px > c.minX - 0.8 && px < c.maxX + 0.8 && pz > c.minZ - 0.8 && pz < c.maxZ + 0.8) {
+        return false;
+      }
+    }
+    return true;
   }
 
   // ---------------- случайный спавн ----------------
