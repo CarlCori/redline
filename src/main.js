@@ -134,6 +134,15 @@ function buildRings() {
 }
 buildRings();
 
+// маяк у следующего чекпоинта: видно издалека, orientация на крышах без него мучительна
+const beaconGeo = new THREE.CylinderGeometry(0.5, 0.5, 60, 10, 1, true);
+const beaconMat = new THREE.MeshBasicMaterial({
+  color: 0x3ddc84, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false,
+});
+const beacon = new THREE.Mesh(beaconGeo, beaconMat);
+beacon.visible = false;
+scene.add(beacon);
+
 const navEl = document.getElementById('nav');
 const arrowEl = document.getElementById('arrow');
 const navText = document.getElementById('navText');
@@ -141,7 +150,7 @@ const navText = document.getElementById('navText');
 function updateNav() {
   const cpIndex = world.cpIndex;
   const cp = world.checkpoints[cpIndex];
-  if (!cp) { navEl.classList.add('hidden'); return; }
+  if (!cp) { navEl.classList.add('hidden'); beacon.visible = false; return; }
   navEl.classList.remove('hidden');
   const dx = cp.x - player.pos.x, dz = cp.z - player.pos.z;
   const dist = Math.hypot(dx, dz);
@@ -158,6 +167,8 @@ function updateNav() {
     if (zip && zip.dist < 30) txt += ` · зиплайн ${zip.dist.toFixed(0)} м (E)`;
   }
   navText.textContent = txt;
+  beacon.position.set(cp.x, cp.y + 30, cp.z);
+  beacon.visible = true;
   cpHintEl.textContent = cp.hint;
   cpHintEl.classList.remove('hidden');
 }
