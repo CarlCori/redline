@@ -103,6 +103,7 @@ export class World {
     this._manualZips = [];
     this._poles = 0;      // стойки зиплайнов на кровлях
     this._propCount = 0;   // венткоробки/кондиционеры/трубы на кровлях
+    this._towers = [];                       // основания водонапорных башен (для проверки свободной кровли)
     this._zipAnchors = [];
   }
 
@@ -457,20 +458,39 @@ export class World {
     if (iw > 9 && id > 9 && rnd() < 0.16) {
       const tx = x + R(-iw / 2 + 2.6, iw / 2 - 2.6), tz = z + R(-id / 2 + 2.6, id / 2 - 2.6);
       const legH = 3.4, r = 1.9, tankH = 3.2, top = h + legH + tankH;
-      for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, legH, 0.22), this._legMat);
-        leg.position.set(tx + ox * (r - 0.3), h + legH / 2, tz + oz * (r - 0.3));
+      const lr = r * 0.58;                    // опоры — под дном бака, не торчат наружу
+      const legs = [[-lr, -lr], [lr, -lr], [lr, lr], [-lr, lr]];
+      for (const [ox, oz] of legs) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.2, legH, 0.2), this._legMat);
+        leg.position.set(tx + ox, h + legH / 2, tz + oz);
         this.group.add(leg);
+        this.addBox(tx + ox - 0.1, tz + oz - 0.1, tx + ox + 0.1, tz + oz + 0.1, h + legH, h, 'roof');
       }
+      for (let i = 0; i < 4; i++) {           // связи между опорами на середине высоты
+        const [ax, az] = legs[i], [bx, bz] = legs[(i + 1) % 4];
+        const bar = new THREE.Mesh(
+          new THREE.BoxGeometry(Math.max(Math.abs(bx - ax), 0.16), 0.13, Math.max(Math.abs(bz - az), 0.16)),
+          this._legMat);
+        bar.position.set(tx + (ax + bx) / 2, h + legH * 0.58, tz + (az + bz) / 2);
+        this.group.add(bar);
+      }
+      const dish = new THREE.Mesh(new THREE.ConeGeometry(r * 0.92, 0.8, 12), this._tankMat);
+      dish.rotation.x = Math.PI;              // днище: конус вниз, смыкается с баком
+      dish.position.set(tx, h + legH - 0.18, tz);
+      this.group.add(dish);
       const tank = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.92, tankH, 12), this._tankMat);
       tank.position.set(tx, h + legH + tankH / 2, tz);
       this.group.add(tank);
       const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 1.02, 0.7, 12), this._legMat);
       cap.position.set(tx, top + 0.35, tz);
       this.group.add(cap);
-      this.addCylinder(tx, tz, r, top, h + legH);            // сверху башни стоять можно
-      this.addCylinder(tx, tz, r * 0.9, h + legH, h);        // опоры — препятствие под баком
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, h + legH - 0.4, 8), this._legMat);
+      pipe.position.set(tx, (h + legH - 0.4) / 2, tz);       // стояк от кровли к днищу
+      this.group.add(pipe);
+      this.addCylinder(tx, tz, r, top, h + legH, 'roof');    // сверху башни стоять можно
+      this.addCylinder(tx, tz, 0.2, h + 1.4, h);             // стояк — обхватить
       this.addClimber(tx + r + 0.2, tz, h, top - 0.3, true); // лестница по башне
+      this._towers.push({ x: tx, z: tz, r: r + 1.4 });
       taken.push({ x: tx, z: tz, w: r * 2 + 1, d: r * 2 + 1 });
     }
 
@@ -744,6 +764,9 @@ export class World {
         const pair = anchors(A, tall[j]);
         const { a, b, span, A: aOn, B: bOn } = pair; // концы и здания согласованы
         if (span < 14 || span > 120) continue;
+        // стойка обязана стоять на чистой части кровли: не в венткоробке, не под башней,
+        // иначе игрок не подойдёт к тросу
+        if (!this._clearLanding(a.x, a.z, A.top) || !this._clearLanding(b.x, b.z, bOn.top)) continue;
         used.set(i, (used.get(i) || 0) + 1);
         used.set(j, (used.get(j) || 0) + 1);
         made++;
@@ -792,6 +815,12 @@ export class World {
         const dx = C.x - P.x, dz = C.z - P.z;
         const d = Math.hypot(dx, dz) || 1;
         const ux = dx / d, uz = dz / d;
+        // сначала место вплотную к стойке: игрок должен дотянуться до троса (радиус 2.8)
+        const near = Math.min(d - 0.6, 2.0);
+        for (let k = 0.6; k <= near + 1e-6; k += 0.5) {
+          const px = P.x + ux * k, pz = P.z + uz * k;
+          if (this._clearLanding(px, pz, top)) return new THREE.Vector3(px, top + 0.05, pz);
+        }
         const lim = Math.min(d - 0.6, 9);
         for (let k = 2.2; k <= lim; k += 0.6) {
           const px = P.x + ux * k, pz = P.z + uz * k;
@@ -813,6 +842,9 @@ export class World {
   _clearLanding(px, pz, top) {
     for (const c of this.colliders) {
       if (c.roof || c.t === 'l') continue;                 // сама кровля и лестницы — не мешают
+      for (const t of this._towers) {                      // footprint башни занят целиком
+        if (Math.hypot(px - t.x, pz - t.z) < t.r) return false;
+      }
       if (c.top < top - 0.3 || c.top > top + 2.4) continue;
       if (c.t === 'c') {
         if (Math.hypot(px - c.x, pz - c.z) < c.r + 0.8) return false;

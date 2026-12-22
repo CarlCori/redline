@@ -699,6 +699,28 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
   check('вне цикла ровно один запуск', (src.match(/requestAnimationFrame\(loop\)/g) || []).length === 2);
 }
 
+
+// 36) водонапорная башня: опоры под баком, стояк от кровли, днище
+{
+  let towers = 0, okLegs = 0, okPipe = 0;
+  for (const t of world._towers) {
+    towers++;
+    const legs = world.colliders.filter((c) => c.t === 'b' && c.surf === 'roof'
+      && Math.abs(c.top - c.bottom - 3.4) < 0.01
+      && Math.hypot((c.minX + c.maxX) / 2 - t.x, (c.minZ + c.maxZ) / 2 - t.z) < 2.2);
+    // опора целиком под дном бака: радиус дна = 1.9 * 0.92 = 1.75
+    const inside = legs.length === 4 && legs.every((c) =>
+      Math.hypot(Math.abs((c.minX + c.maxX) / 2 - t.x) + 0.1, Math.abs((c.minZ + c.maxZ) / 2 - t.z) + 0.1) <= 1.75);
+    if (inside) okLegs++;
+    const pipe = world.colliders.some((c) => c.t === 'c' && Math.abs(c.r - 0.2) < 0.01
+      && Math.hypot(c.x - t.x, c.z - t.z) < 0.1);
+    if (pipe) okPipe++;
+  }
+  check('башни построены', towers > 20, `${towers}`);
+  check('опоры под дном бака, не торчат', okLegs === towers, `${okLegs}/${towers}`);
+  check('стояк от кровли к днищу есть', okPipe === towers, `${okPipe}/${towers}`);
+}
+
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 
