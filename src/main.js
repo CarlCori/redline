@@ -3,7 +3,8 @@ import { World } from './world.js';
 import { Player } from './player.js';
 import { Input } from './input.js';
 import { createAudio } from './audio.js';
-import { setSeed } from './world.js';
+import { setSeed, getSeed } from './world.js';
+import { Net, wsUrl } from './net.js';
 import { Session, fmt } from './session.js';
 
 // ---------------- рендер ----------------
@@ -197,6 +198,28 @@ const session = new Session({
   saveTop: (t) => { try { localStorage.setItem('redline.top', JSON.stringify(t)); } catch (e) {} },
 });
 
+// ---- онлайн: чужие бегуны, старт забега от сервера, онлайн-топ ----
+// ?mp=1 — включить онлайн, ?mp=0 — выключить; без релея игра молча остаётся одиночной
+const mpParam = new URLSearchParams(location.search).get('mp');
+// ник: из ?name=..., иначе свой из localStorage, иначе «бегун-NNNN» — чтобы в комнате были различимы
+const myName = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get('name');
+    const stored = localStorage.getItem('rl:name') || '';
+    if (q) { localStorage.setItem('rl:name', q.slice(0, 16)); return { name: q.slice(0, 16), persist: true }; }
+    // явный ник — постоянный; случайный — только на эту вкладку, чтобы таб-тесты были различимы
+    let n = sessionStorage.getItem('rl:name') || stored;
+    if (!n) { n = `бегун-${Math.floor(1000 + Math.random() * 9000)}`; sessionStorage.setItem('rl:name', n); }
+    return { name: n, persist: !!stored };
+  } catch { return { name: '', persist: false }; }
+})();
+const net = new Net({
+  scene, route: urlRoute || 'city', seed: getSeed(), name: myName.name, persist: myName.persist,
+  url: mpParam === '0' ? null : (typeof location !== 'undefined' ? wsUrl(location) : null),
+});
+net.connect();
+let wasRunOn = false;
+
 // DOM-реакция на события забега (вся логика — в Session)
 session.onSplit = ({ prev, total, index, last }) => {
   splitEl.textContent = `Сплит ${prev.toFixed(1)} с · всего ${total.toFixed(1)} с`;
@@ -211,6 +234,11 @@ session.onFinish = ({ time, best: b, record, splits: sp, top: tl, placement }) =
     `Время: ${fmt(time)}\nЛучшее: ${fmt(b)}${place ? `\n${place}` : ''}\n` +
     sp.map((s, i) => `  ${i + 1}. ${fmt(s)}`).join('\n') +
     (table ? `\nТоп-${tl.length} по маршруту:\n${table}` : '');
+  const online = net.info().records;
+  if (online.length) {
+    finishBody.textContent += '\nОнлайн-топ:\n' + online.map((e, i) => `  ${i + 1}. ${e.name} ${fmt(e.ms / 1000)}`).join('\n');
+  }
+  if (net.status === 'online') net.finishRun(world.cpIndex);
   finishEl.classList.remove('hidden');
   timerEl.classList.add('hidden');
   // финиш: снимаем захват мыши — карточку с временем и таблицей видно,
@@ -244,7 +272,7 @@ function loop(now) {
 // ?debug=1 — отладочный хук приёмки (телепорт по чекпоинтам, снятие рекордов)
 if (new URLSearchParams(location.search).get('debug') === '1') {
   window.__dbg = {
-    player, world, input, session,
+    player, world, input, session, net,
     get runT() { return session.runT; },
     get runOn() { return session.runOn; },
     get finished() { return session.finished; },
@@ -273,6 +301,12 @@ if (new URLSearchParams(location.search).get('debug') === '1') {
 
   // маршрут: 1 — курс, 2 — крыши (клавиши читаются до endFrame)
   session.routeKeys((c) => input.consume(c));
+  // онлайн: старт забега объявляет сервер, чужие аватары двигаются
+  if (net.status === 'online') {
+    if (session.runOn && !wasRunOn) net.beginRun();
+    wasRunOn = session.runOn;
+  }
+  net.update(dt, player);
   // таймер, чекпоинты, рекорды — в Session
   session.update(dt, { paused });
   timerEl.textContent = fmt(session.runT);
@@ -351,7 +385,8 @@ if (new URLSearchParams(location.search).get('debug') === '1') {
   // счётчик кадров (для замера FPS на реальной видеокарте)
   fpsAcc += dt; fpsN++;
   if (fpsAcc >= 0.5) {
-    fpsEl.textContent = `${Math.round(fpsN / fpsAcc)} FPS · ${renderer.info.render.calls} draw`;
+    const on = net.status === 'online' ? ` · онлайн ${net.online}` : '';
+    fpsEl.textContent = `${Math.round(fpsN / fpsAcc)} FPS · ${renderer.info.render.calls} draw${on}`;
     fpsAcc = 0; fpsN = 0;
   }
 

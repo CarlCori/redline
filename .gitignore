@@ -4,3 +4,4 @@ dist/
 dogfood-output/screenshots/
 .*.mjs
 .*.py
+records.db

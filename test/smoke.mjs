@@ -721,6 +721,89 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
   check('стояк от кровли к днищу есть', okPipe === towers, `${okPipe}/${towers}`);
 }
 
+
+// 37) онлайн: протокол, блочный аватар, сетевой модуль
+{
+  const P = await import('../src/protocol.js');
+  check('имя чистится', P.cleanName('Иван <b>') === 'Иван b' && P.cleanName('') === 'бегун', P.cleanName('Иван <b>'));
+  check('комната по маршруту и сиду', P.roomKey('roofs', 12345) === 'roofs:12345');
+  check('телепорт и читерская скорость отсеиваются',
+    !P.saneState({ x: 1, y: 2, z: 3, spd: 40 }) && !P.saneState({ x: NaN, y: 0, z: 0 }) && P.saneState({ x: 1, y: 2, z: 3, spd: 5 }), '');
+  check('короткий забег не засчитывается', !P.saneRun(1000) && P.saneRun(30000), '');
+  check('рекорды сортируются по времени',
+    P.sortRecords([{ ms: 90, cps: 5 }, { ms: 60, cps: 5 }, { ms: 60, cps: 9 }])[0].ms === 60, '');
+
+  const A = await import('../src/avatar.js');
+  const av = A.buildAvatar('abc', 'Тест');
+  check('аватар блочный и ростом с игрока', av.group.children.length === 6 && Math.abs(av.height - 1.7) < 0.15, `${av.height.toFixed(2)} м, ${av.group.children.length} частей`);
+  const arm0 = av.group.children[2], arm1 = av.group.children[3], leg0 = av.group.children[4];
+  const before = arm0.rotation.x;
+  av.update(0.05, 8, false);
+  check('руки качаются при беге', arm0.rotation.x !== before && arm1.rotation.x === -arm0.rotation.x, `${arm0.rotation.x.toFixed(2)} / ${arm1.rotation.x.toFixed(2)}`);
+  av.update(0.05, 0, true);
+  check('в воздухе руки летят вверх, ноги врозь', arm0.rotation.x < -1 && leg0.rotation.x < 0, `${arm0.rotation.x.toFixed(2)} / ${leg0.rotation.x.toFixed(2)}`);
+
+  const N = await import('../src/net.js');
+  check('адрес релея из пути страницы',
+    N.wsUrl({ protocol: 'https:', host: 'h.ru', pathname: '/redline/' }) === 'wss://h.ru/redline/ws' &&
+    N.wsUrl({ protocol: 'http:', host: '127.0.0.1:8099', pathname: '/index.html' }) === 'ws://127.0.0.1:8099/ws', '');
+  check('локально берём релей на 8790', N.wsUrl({ protocol: 'http:', hostname: '127.0.0.1', port: '5173', pathname: '/redline/' }) === 'ws://127.0.0.1:8790', '');
+  const T = await import('three');
+  const net = new N.Net({ scene: new T.Scene(), route: 'city', seed: 1, url: null });
+  check('без релея онлайн молча выключен', net.status === 'off' && net.info().online === 0, net.status);
+  net.update(0.016, { pos: { x: 1, y: 2, z: 3 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, state: 'ground' });
+  check('офлайн-кадры не ломают игру', net.info().status === 'off', '');
+}
+
+
+// 38) онлайн сквозным тестом: настоящий релей, два клиента видят друг друга
+{
+  const { createServer } = await import('node:http');
+  const { startRelay } = await import('../server/relay.mjs');
+  const N = await import('../src/net.js');
+  const T = await import('three');
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const http = createServer();
+  const relay = await startRelay({ server: http, dbPath: ':memory:', minRunMs: 40 });
+  await new Promise((r) => http.listen(0, '127.0.0.1', r));
+  const url = `ws://127.0.0.1:${http.address().port}`;
+
+  const mk = (name, x) => new N.Net({ scene: new T.Scene(), route: 'city', seed: 7, name, url });
+  const a = mk('Аня', 0), b = mk('Боря', 0);
+  a.connect(); b.connect();
+
+  const waitOnline = async (n) => { for (let i = 0; i < 60 && n.status !== 'online'; i++) await sleep(50); return n.status === 'online'; };
+  check('оба клиента подключились', (await waitOnline(a)) && (await waitOnline(b)), `${a.status}/${b.status}`);
+  for (let i = 0; i < 40 && !(a.online === 2 && b.online === 2); i++) await sleep(50);
+  check('клиенты видят друг друга', a.online === 2 && b.online === 2, `А: ${a.online}, Б: ${b.online}`);
+
+  const push = (n, x, spd) => { n.update(0.2, { pos: { x, y: 5, z: 3 }, vel: { x: spd, y: 0, z: 0 }, yaw: 1.5, state: 'ground' }); };
+  push(a, 10, 4);
+  for (let i = 0; i < 40 && !(b.others.size === 1); i++) { push(a, 10, 4); await sleep(50); }
+  let seen = null;
+  for (let i = 0; i < 40 && !seen; i++) { push(a, 10, 4); seen = [...b.others.values()][0] || null; await sleep(50); }
+  for (let i = 0; i < 40 && !(seen && Math.abs(seen.want.x - 10) < 0.5); i++) { push(a, 10, 4); await sleep(50); }
+  seen = [...b.others.values()][0] || seen;
+  check('позиция соседа доходит', !!seen && Math.abs(seen.want.x - 10) < 0.5 && Math.abs(seen.yaw - 1.5) < 0.01, seen ? `${seen.want.x}, ${seen.name}` : 'нет');
+  check('сосед получает аватар', !!seen && seen.av.group.children.length === 6, seen ? `${seen.av.group.children.length} частей` : '—');
+
+  a.beginRun();
+  for (let i = 0; i < 20 && !b.t0; i++) await sleep(50);
+  check('старт забега объявляет сервер', b.t0 > 0 && b.timer() >= 0, `${b.t0 > 0}`);
+
+  await sleep(60);
+  a.finishRun(9);
+  for (let i = 0; i < 40 && b.records.length === 0; i++) await sleep(50);
+  check('рекорд пишется в базу и приходит обоим', b.records.length === 1 && b.records[0].name === 'Аня' && a.records[0].ms >= 40, JSON.stringify(b.records[0] || null));
+
+  b.close();
+  for (let i = 0; i < 40 && a.online !== 1; i++) await sleep(50);
+  check('ушедший игрок исчезает', a.online === 1 && a.others.size === 0, `${a.online}`);
+  a.close();
+  await relay.close();
+}
+
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 
