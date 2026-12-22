@@ -97,6 +97,8 @@ overlay.addEventListener('click', () => {
 });
 document.addEventListener('pointerlockchange', () => {
   overlay.classList.toggle('hidden', input.locked);
+  // продолжить после финиша: карточка убирается, R — начать заново
+  if (input.locked) finishEl.classList.add('hidden');
 });
 
 window.addEventListener('keydown', (e) => {
@@ -200,6 +202,9 @@ session.onFinish = ({ time, best: b, record, splits: sp, top: tl, placement }) =
     (table ? `\nТоп-${tl.length} по маршруту:\n${table}` : '');
   finishEl.classList.remove('hidden');
   timerEl.classList.add('hidden');
+  // финиш: снимаем захват мыши — карточку с временем и таблицей видно,
+  // клик продолжает забег, R начинает заново
+  if (document.exitPointerLock) document.exitPointerLock();
 };
 function hideRunUI() {
   splitEl.classList.add('hidden');

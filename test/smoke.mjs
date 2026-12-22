@@ -616,5 +616,31 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
 }
 
 
+// 33) глубокое проникновение откатывается: игрок не остаётся внутри здания (P3 #9)
+{
+  const w = new World().build();
+  w.addBox(0, 0, 8, 8, 6, 0, 'asphalt'); // стена 8x8
+  w._buildGrid();
+  const q = new Player(w, makeInput());
+  // старт внутри блока на 2 м от дальней грани, движение вглубь
+  q.pos.set(6, 0.1, 4); q.vel.set(0, 0, 0); q.grounded = true; q.state = 'ground';
+  const keys = { KeyW: true, ShiftLeft: true };
+  q.yaw = Math.PI; // в сторону +Z... проверим оба направления
+  let inside = 0, minX = Infinity;
+  for (let i = 0; i < 90; i++) {
+    q.yaw = i < 45 ? Math.PI : 0; // сначала вглубь, потом наружу
+    q.update(1 / 60, makeInput(keys));
+    const R = 0.35;
+    if (q.pos.x + R > 0 && q.pos.x - R < 8 && q.pos.z + R > 0 && q.pos.z - R < 8) {
+      const penX = Math.min(q.pos.x + R, 8) - Math.max(q.pos.x - R, 0);
+      const penZ = Math.min(q.pos.z + R, 8) - Math.max(q.pos.z - R, 0);
+      if (penX > 1.2 && penZ > 1.2) inside++;
+    }
+    minX = Math.min(minX, Math.hypot(q.pos.x - 4, q.pos.z - 4));
+  }
+  check('глубокое проникновение откатано', inside === 0, `кадров внутри ${inside}`);
+}
+
+
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);

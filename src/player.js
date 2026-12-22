@@ -805,8 +805,22 @@ export class Player {
     return left ? -1 : 1;
   }
 
+  // центр глубоко внутри блока (глубокое проникновение) — такой позиции быть не должно
+  _deepInside() {
+    const R = CFG.radius;
+    for (const c of this.world.query(this.pos.x - R - 1.2, this.pos.z - R - 1.2,
+      this.pos.x + R + 1.2, this.pos.z + R + 1.2)) {
+      if (c.t !== 'b' || !this._overlapY(c)) continue;
+      const penX = Math.min(this.pos.x + R - c.minX, c.maxX - (this.pos.x - R));
+      const penZ = Math.min(this.pos.z + R - c.minZ, c.maxZ - (this.pos.z - R));
+      if (penX > 1.2 && penZ > 1.2) return true;
+    }
+    return false;
+  }
+
   _resolveX(dx) {
     if (dx === 0) return;
+    const x0 = this.pos.x;
     const R2 = CFG.radius;
     for (const c of this.world.query(
       Math.min(this.pos.x - R2, this.pos.x + dx - R2), this.pos.z - R2,
@@ -859,6 +873,8 @@ export class Player {
         if (nz * dx < 0) { this.vel.z = 0; this.wallContact = { nx: 0, nz, c }; }
       }
     }
+    // глубокое проникновение откатываем: игрок не должен оказаться внутри здания
+    if (this._deepInside()) this.pos.x = x0;
   }
 
   _pushOutZ(c, dz) {
