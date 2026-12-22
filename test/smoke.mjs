@@ -9,7 +9,8 @@ globalThis.document = { createElement: () => fakeCanvas() };
 
 const { World, setSeed } = await import('../src/world.js');
 setSeed(12345); // фиксированная карта — тесты воспроизводимы
-const { Player } = await import('../src/player.js');
+const { Player, CFG } = await import('../src/player.js');
+const climbGrip = CFG.climbGrip;
 
 let failures = 0;
 const check = (name, cond, extra = '') => {
@@ -213,25 +214,36 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
 }
 
 
-// 18) стамина реальна: повторный захват той же трубы не сбрасывает силы (P0-4)
+// 18) стамина реальна: подходим к трубе лицом, захватываем, сила не бесконечна (P0-4)
 {
   const pipes = world.colliders.filter(c => c.t === 'l' && c.top - c.bottom > 12);
   check('высокие трубы есть', pipes.length > 3, `${pipes.length}`);
   const c = pipes.sort((a, b) => b.top - a.top)[0];
-  const q = new Player(world, makeInput({ KeyW: true }));
-  q.pos.set(c.x + c.r + 0.4, c.bottom + 0.6, c.z); q.vel.set(0, 0, 0); q.state = 'air';
-  let grabs = 0, prev = 'air', top = -99;
-  for (let i = 0; i < 60 * 40; i++) {
-    q.update(1 / 60, makeInput({ KeyW: true }));
+  const inp = makeInput({ KeyW: true, ShiftLeft: true });
+  const q = new Player(world, inp);
+  // встаём у трубы и смотрим на неё (иначе захват не срабатывает и тест пустой)
+  q.pos.set(c.x, 0.05, c.z + c.r + 0.55);
+  q.yaw = Math.atan2(-(c.x - q.pos.x), -(c.z - q.pos.z));
+  q.vel.set(0, 0, 0); q.state = 'air';
+  let grabs = 0, slips = 0, prev = 'air', top = -99, maxT = 0;
+  for (let i = 0; i < 60 * 90; i++) {
+    q.update(1 / 60, inp);
     top = Math.max(top, q.pos.y);
+    maxT = Math.max(maxT, q.gripT || 0);
+    if (prev === 'climb' && q.state !== 'climb') slips++;
     if (prev !== 'climb' && q.state === 'climb') grabs++;
     prev = q.state;
     if (q.state === 'ground' && q.pos.y >= c.top - 0.3) break;
   }
-  check('нельзя лезть ту же трубу бесконечно', grabs <= 2, `захватов ${grabs}`);
-  check('сила ограничивает подъём', top < (c.top - c.bottom) * 0.6, `поднялись на ${top.toFixed(1)} м из ${(c.top - c.bottom).toFixed(1)}`);
+  check('труба захватывается при подходе лицом', grabs >= 1, `захватов ${grabs}, срывов ${slips}`);
+  const h = c.top - c.bottom;
+  check('сила ограничивает подъём: до верха не долезаем', top < c.bottom + h * 0.8,
+    `поднялись на ${(top - c.bottom).toFixed(1)} м из ${h.toFixed(1)}`);
+  // потолок силы: один захват даёт не больше 24 с (≈82 м), до верха 245 м не долезаем
+  check('сила не выше потолка', maxT <= 24.01, `макс сила ${maxT.toFixed(1)} с`);
+  check('одного захвата не хватает на всю трубу', top - c.bottom < 0.8 * h,
+    `${((top - c.bottom) / h * 100).toFixed(0)}% высоты трубы`);
 }
-
 
 // 19) скорость не зависит от FPS (P0-5)
 {
@@ -519,6 +531,70 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
   check('подкат разгоняет до рывка', peak > 13 && peak < 15.5, `${peak.toFixed(1)} м/с`);
   for (let i = 0; i < 180; i++) q.update(1 / 60, inp);
   check('подкат заканчивается сам', !q.sliding && q.height > 1.5, `sliding ${q.sliding}, height ${q.height}`);
+}
+
+
+// 32) логика забега (Session): таймер, маршруты 1/2, респавн, рекорд — без DOM
+{
+  const { Session, fmt } = await import('../src/session.js');
+  setSeed(12345);
+  const w = new World().build();
+  const player = {
+    pos: { x: w.courseSpawn.x, y: 0, z: w.courseSpawn.z, set(a, b, c) { this.x = a; this.y = b; this.z = c; } },
+    vel: { x: 0, y: 0, z: 0, set(a,b,c){this.x=a;this.y=b;this.z=c;}, copy(){}, multiplyScalar(){}, length(){return 0;} },
+    state: 'ground', grounded: true, respawnCount: 0,
+  };
+  const saved = [];
+  const s = new Session({ world: w, player, best: {}, save: (b) => saved.push(JSON.parse(JSON.stringify(b))) });
+
+  // клавиши маршрута: edge-trigger consume (баг «1/2 не работают» — именно здесь)
+  const pressed = new Set(['Digit2']);
+  const consume = (c) => { if (pressed.has(c)) { pressed.delete(c); return true; } return false; };
+  check('клавиша 2 ставит маршрут крыш', s.routeKeys(consume) && w.route === 'roofs', `route ${w.route}`);
+  check('маршрут крыш — 8 чекпоинтов', w.checkpoints.length === 8, `${w.checkpoints.length}`);
+  check('телепорт на старт маршрута', Math.abs(player.pos.x - w.checkpoints[0].x) < 0.5
+    && Math.abs(player.pos.z - w.checkpoints[0].z) < 0.5, `${player.pos.x.toFixed(0)},${player.pos.z.toFixed(0)}`);
+  pressed.add('Digit1');
+  check('клавиша 1 возвращает курс', s.routeKeys(consume) && w.route === 'course' && w.checkpoints.length === 9,
+    `route ${w.route}, cp ${w.checkpoints.length}`);
+  check('повторное нажатие без события не срабатывает', !s.routeKeys(consume));
+
+  // таймер: стоит на паузе, стартует при уходе со старта, замирает на паузе
+  s.reset(); // как при загрузке: игрок на стартовой точке
+  player.pos.x = w.courseSpawn.x; player.pos.z = w.courseSpawn.z;
+  check('таймер не идёт на оверлее', (() => { for (let i = 0; i < 300; i++) s.update(1/60, { paused: true }); return s.runT === 0 && !s.runOn; })());
+  player.pos.x += 10;
+  for (let i = 0; i < 60; i++) s.update(1 / 60, {});
+  check('таймер стартует при уходе со старта', s.runOn && Math.abs(s.runT - 1) < 0.05, `runT ${s.runT.toFixed(2)}`);
+  const beforePause = s.runT;
+  for (let i = 0; i < 120; i++) s.update(1 / 60, { paused: true });
+  check('таймер замирает на паузе', Math.abs(s.runT - beforePause) < 1e-9, `runT ${s.runT.toFixed(2)}`);
+
+  // респавн (R): таймер обнуляется и снова ждёт ухода со старта
+  player.respawnCount++;
+  player.pos.x = w.courseSpawn.x; player.pos.z = w.courseSpawn.z;
+  s.update(1 / 60, {});
+  check('после респавна таймер обнулён', s.runT === 0 && !s.runOn, `runT ${s.runT}`);
+  for (let i = 0; i < 120; i++) s.update(1 / 60, {});
+  check('таймер ждёт ухода со старта после R', s.runT === 0 && !s.runOn, `runT ${s.runT.toFixed(2)}`);
+  player.pos.x += 30;
+  for (let i = 0; i < 60; i++) s.update(1 / 60, {});
+  check('после ухода со старта время идёт', s.runOn && s.runT > 0.9, `runT ${s.runT.toFixed(2)}`);
+
+  // чекпоинты: проходим весь курс, финиш и рекорд (свежий забег — старт с нуля)
+  w.resetCourse();
+  s.best = {}; saved.length = 0;
+  s.start();
+  for (let i = 0; i < 40 && w.cpIndex < w.checkpoints.length; i++) {
+    const cp = w.checkpoints[w.cpIndex];
+    player.pos.x = cp.x; player.pos.z = cp.z; player.pos.y = cp.y + 1.2;
+    s.update(1 / 60, {});
+  }
+  check('все чекпоинты курса пройдены', w.cpIndex === 9, `${w.cpIndex}`);
+  check('финиш зафиксирован', s.finished && !s.runOn, `finished ${s.finished}`);
+  check('рекорд записан в хранилище', saved.length === 1 && saved[0].course > 0, JSON.stringify(saved[0] || {}));
+  check('9 сплитов', s.splits.length === 9, `${s.splits.length}`);
+  check('формат времени', fmt(6.32) === '0:06.3' && fmt(75.4) === '1:15.4', `${fmt(6.32)} / ${fmt(75.4)}`);
 }
 
 

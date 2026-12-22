@@ -1,0 +1,111 @@
+// Логика забега без DOM: таймер, маршруты, чекпоинты, рекорды.
+// Вынесено из main.js, чтобы это покрылось Node-тестами (именно здесь был баг с клавишами 1/2).
+export const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+
+export class Session {
+  constructor({ world, player, best = {}, save = null }) {
+    this.world = world;
+    this.player = player;
+    this.best = best;
+    this.save = save; // (best) => void — сохранение рекордов
+    this.runT = 0;
+    this.runOn = false;
+    this.finished = false;
+    this.splits = [];
+    this.seenRespawns = player.respawnCount;
+    this.splitT = 0; // сколько ещё показывать сплит
+    this.lastSplit = 0;
+    this.record = false;
+    // колбэки для DOM-слоя
+    this.onRoute = null;
+    this.onCourseReset = null;
+    this.onSplit = null;
+    this.onFinish = null;
+  }
+
+  // клавиши маршрута (1 — курс, 2 — крыши); вызывается до очистки нажатий кадра
+  routeKeys(consume) {
+    const roofs = consume('Digit2');
+    if (!roofs && !consume('Digit1')) return false;
+    this.setRoute(roofs ? 'roofs' : 'course');
+    return true;
+  }
+
+  setRoute(name) {
+    this.world.setRoute(name);
+    this.teleportStart();
+    // точка старта маршрута становится «пятачком»: время пойдёт, когда отойдём
+    const c = this.world.checkpoints[0];
+    if (c) this.world.courseSpawn = { x: c.x, y: 0, z: c.z };
+    if (this.onRoute) this.onRoute(name);
+    this.reset();
+  }
+
+  teleportStart() {
+    const c = this.world.checkpoints[0];
+    if (!c) return false;
+    this.player.pos.set(c.x, c.y + 0.1, c.z);
+    this.player.vel.set(0, 0, 0);
+    this.player.state = 'ground';
+    this.player.grounded = true;
+    return true;
+  }
+
+  start() {
+    this.runOn = true; this.runT = 0; this.splits = []; this.finished = false;
+    this.splitT = 0; this.lastSplit = 0; this.record = false;
+  }
+
+  // сброс без старта: время пойдёт, когда уйдём со стартовой точки
+  reset() {
+    this.runOn = false; this.runT = 0; this.splits = []; this.finished = false;
+    this.splitT = 0; this.lastSplit = 0; this.record = false;
+  }
+
+  update(dt, { paused = false } = {}) {
+    // респавн: прогресс курса и таймер сбрасываются
+    if (this.player.respawnCount !== this.seenRespawns) {
+      this.seenRespawns = this.player.respawnCount;
+      this.world.resetCourse();
+      if (this.onCourseReset) this.onCourseReset();
+      this.reset();
+    }
+    if (paused) return; // на паузе время замирает
+    if (!this.runOn && !this.finished) {
+      const s = this.world.courseSpawn;
+      const d = Math.hypot(this.player.pos.x - s.x, this.player.pos.z - s.z);
+      if (d > 4) this.start(); // старт забега — уход со стартовой точки
+    }
+    if (this.runOn) this.runT += dt;
+    if (this.splitT > 0) this.splitT = Math.max(0, this.splitT - dt);
+    this.passCheckpoints();
+  }
+
+  passCheckpoints() {
+    if (!this.world.passCheckpoint(this.player.pos)) return false;
+    const prev = this.splits.length > 1 ? this.runT - this.splits[this.splits.length - 2] : this.runT;
+    this.splits.push(this.runT);
+    this.splitT = 3;
+    this.lastSplit = prev;
+    if (this.onSplit) this.onSplit({ index: this.world.cpIndex, prev, total: this.runT, last: this.world.cpIndex === this.world.checkpoints.length });
+    if (this.world.cpIndex >= this.world.checkpoints.length) this.finish();
+    return true;
+  }
+
+  finish() {
+    if (this.finished || !this.runOn) return false;
+    this.finished = true;
+    this.runOn = false;
+    const key = this.world.route;
+    const prevBest = this.best[key];
+    this.record = prevBest === undefined || this.runT < prevBest;
+    if (this.record) {
+      this.best[key] = this.runT;
+      if (this.save) this.save(this.best);
+    }
+    if (this.onFinish) {
+      this.onFinish({ time: this.runT, best: this.best[key], record: this.record, splits: this.splits.slice() });
+    }
+    return true;
+  }
+}

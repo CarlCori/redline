@@ -37,6 +37,8 @@ export class Input {
   }
 
   clearKeys() { this.down.clear(); this.pressed.clear(); }
+  // на паузе сбрасываем только удержание: нажатия-кадра нужны для клавиш меню (1/2/R)
+  clearHeld() { this.down.clear(); }
 
   isDown(code) { return this.down.has(code); }
 

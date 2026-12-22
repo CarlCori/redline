@@ -672,7 +672,11 @@ export class World {
         const k = Math.min(2.5, d);
         return new THREE.Vector3(P.x + dx / d * k, top + 0.05, P.z + dz / d * k);
       };
-      this.ziplines.push({ a, b, dir, len, aIn: inward(a, A, A.top), bIn: inward(b, B, B.top), course: !!course });
+      // учебный зип курса: приземляемся на землю в парке, а не с 11 м в воздухе
+      const bIn = course ? new THREE.Vector3(B.x + (B.x - b.x) / (Math.hypot(B.x - b.x, B.z - b.z) || 1) * 2, 0.05,
+                                          B.z + (B.z - b.z) / (Math.hypot(B.x - b.x, B.z - b.z) || 1) * 2)
+                         : inward(b, B, B.top);
+      this.ziplines.push({ a, b, dir, len, aIn: inward(a, A, A.top), bIn, course: !!course });
     }
   }
 

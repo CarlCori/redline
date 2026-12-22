@@ -4,6 +4,7 @@ import { Player } from './player.js';
 import { Input } from './input.js';
 import { createAudio } from './audio.js';
 import { setSeed } from './world.js';
+import { Session, fmt } from './session.js';
 
 // ---------------- рендер ----------------
 
@@ -47,7 +48,8 @@ const seedParam = new URLSearchParams(location.search).get('seed');
 if (seedParam !== null && seedParam !== '') setSeed(parseInt(seedParam, 10) || 1);
 const world = new World().build();
 world.group.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-if (new URLSearchParams(location.search).get('route') === 'roofs') world.setRoute('roofs');
+const urlRoute = new URLSearchParams(location.search).get('route') === 'roofs' ? 'roofs' : null;
+if (urlRoute) world.setRoute(urlRoute);
 scene.add(world.group);
 
 const player = new Player(world);
@@ -129,6 +131,7 @@ function buildRings() {
   });
 }
 buildRings();
+
 const navEl = document.getElementById('nav');
 const arrowEl = document.getElementById('arrow');
 const navText = document.getElementById('navText');
@@ -157,24 +160,11 @@ function updateNav() {
   cpHintEl.classList.remove('hidden');
 }
 
-let splitT = 0;
 const splitEl = document.getElementById('split');
 const fpsEl = document.getElementById('fps');
 let fpsAcc = 0, fpsN = 0;
 let zipHintT = 0;
-function passCheckpoints() {
-  if (!world.passCheckpoint(player.pos)) return;
-  cpRings[world.cpIndex - 1].material.color.set(0x8affc1);
-  splits.push(runT);
-  splitT = 3; // показать время сплита на 3 с
-  const prev = splits.length > 1 ? runT - splits[splits.length - 2] : runT;
-  splitEl.textContent = `Сплит ${prev.toFixed(1)} с · всего ${runT.toFixed(1)} с`;
-  splitEl.classList.remove('hidden');
-  if (world.cpIndex === world.checkpoints.length) {
-    cpHintEl.textContent = 'Финиш!';
-    stopRun();
-  }
-}
+
 
 
 
@@ -184,32 +174,65 @@ const timerEl = document.getElementById('timer');
 const finishEl = document.getElementById('finish');
 const finishTitle = document.getElementById('finishTitle');
 const finishBody = document.getElementById('finishBody');
-let runT = 0, runOn = false, splits = [], finished = false;
 let best = {};
-try { best = JSON.parse(localStorage.getItem('redline.best') || '{}'); } catch (e) { best = {}; }
-const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+try { best = JSON.parse(localStorage.getItem('redline.best') || '{}') || {}; } catch (e) { best = {}; }
+const session = new Session({
+  world, player, best,
+  save: (b) => { try { localStorage.setItem('redline.best', JSON.stringify(b)); } catch (e) {} },
+});
 
-function startRun() { runOn = true; runT = 0; splits = []; finished = false; splitT = 0; splitEl.classList.add('hidden'); finishEl.classList.add('hidden'); timerEl.classList.remove('hidden'); }
-function stopRun() {
-  if (!runOn || finished) return;
-  finished = true; runOn = false;
-  const key = world.route;
-  const prev = best[key];
-  const rec = prev === undefined || runT < prev;
-  if (rec) { best[key] = runT; try { localStorage.setItem('redline.best', JSON.stringify(best)); } catch (e) {} }
-  finishTitle.textContent = rec ? 'Новый рекорд!' : 'Финиш';
+// DOM-реакция на события забега (вся логика — в Session)
+session.onSplit = ({ prev, total, index, last }) => {
+  splitEl.textContent = `Сплит ${prev.toFixed(1)} с · всего ${total.toFixed(1)} с`;
+  splitEl.classList.remove('hidden');
+  if (last) cpHintEl.textContent = 'Финиш!';
+};
+session.onFinish = ({ time, best: b, record, splits: sp }) => {
+  finishTitle.textContent = record ? 'Новый рекорд!' : 'Финиш';
   finishBody.textContent =
-    `Время: ${fmt(runT)}\nЛучшее: ${fmt(best[key])}\n` +
-    splits.map((s, i) => `  ${i + 1}. ${fmt(s)}`).join('\n');
+    `Время: ${fmt(time)}\nЛучшее: ${fmt(b)}\n` + sp.map((s, i) => `  ${i + 1}. ${fmt(s)}`).join('\n');
   finishEl.classList.remove('hidden');
+  timerEl.classList.add('hidden');
+};
+function hideRunUI() {
+  splitEl.classList.add('hidden');
+  finishEl.classList.add('hidden');
+  timerEl.classList.add('hidden');
 }
+session.onRoute = () => { buildRings(); hideRunUI(); };
+session.onCourseReset = () => { buildRings(); hideRunUI(); };
 
-let seenRespawns = player.respawnCount; // конструктор уже сделал респавн
+// ?route=roofs — сразу на старте маршрута, таймер ждёт ухода со старта
+if (urlRoute) { session.teleportStart(); buildRings(); }
+
+// кольцо пройденного чекпоинта меняет цвет
+const _passWrap = session.passCheckpoints.bind(session);
+session.passCheckpoints = () => {
+  const before = world.cpIndex;
+  const hit = _passWrap();
+  if (hit && cpRings[before - 1]) cpRings[before - 1].material.color.set(0x8affc1);
+  return hit;
+};
+
 let zipSqueal = 0;
 let fov = 75;
 
 function loop(now) {
-  requestAnimationFrame(loop);
+// ?debug=1 — отладочный хук приёмки (телепорт по чекпоинтам, снятие рекордов)
+if (new URLSearchParams(location.search).get('debug') === '1') {
+  window.__dbg = {
+    player, world, input, session,
+    get runT() { return session.runT; },
+    get runOn() { return session.runOn; },
+    get finished() { return session.finished; },
+    get frames() { return renderer.info.render.frame; },
+    get route() { return world.route; },
+    resetRecords() { localStorage.removeItem('redline.best'); session.best = {}; },
+    teleport(i) { const c = world.checkpoints[i]; if (!c) return false;
+      player.pos.set(c.x, c.y + 0.1, c.z); player.vel.set(0, 0, 0); return true; },
+  };
+}
+
   const dt = Math.min((now - prev) / 1000, 0.05);
   prev = now;
 
@@ -222,35 +245,17 @@ function loop(now) {
 
   // пауза: если захват мыши потерян (Esc,Alt-Tab), игра не двигается
   const paused = !input.locked;
-  if (paused) input.clearKeys();
+  if (paused) input.clearHeld(); // удержание сбрасываем, нажатия-кадра остаются для клавиш меню
   if (!paused) player.update(dt, input);
-  input.endFrame();
 
-  // маршрут: 1 — курс, 2 — крыши (клавиша съедается один раз)
-  const roofs = input.consume('Digit2');
-  if (input.consume('Digit1') || roofs) {
-    world.setRoute(roofs ? 'roofs' : 'course');
-    buildRings();
-    const first = world.checkpoints[0];
-    player.pos.set(first.x, first.y + 0.1, first.z);
-    player.vel.set(0, 0, 0);
-    player.state = 'ground'; player.grounded = true;
-    startRun();
-  }
-  if (!paused) {
-    if (!runOn && !finished &&
-        Math.hypot(player.pos.x - world.courseSpawn.x, player.pos.z - world.courseSpawn.z) > 4) startRun();
-    if (runOn) runT += dt; // на паузе время замирает
-  }
-  timerEl.textContent = fmt(runT);
-  timerEl.classList.toggle('hidden', finished || (!runOn && runT === 0));
-
-  // курс: респавн сбрасывает прогресс чекпоинтов
-  if (player.respawnCount !== seenRespawns) {
-    seenRespawns = player.respawnCount; world.resetCourse(); buildRings(); startRun();
-  }
+  // маршрут: 1 — курс, 2 — крыши (клавиши читаются до endFrame)
+  session.routeKeys((c) => input.consume(c));
+  // таймер, чекпоинты, рекорды — в Session
+  session.update(dt, { paused });
+  timerEl.textContent = fmt(session.runT);
+  timerEl.classList.toggle('hidden', session.finished || (!session.runOn && session.runT === 0));
+  if (session.splitT <= 0) splitEl.classList.add('hidden');
   updateNav();
-  passCheckpoints();
 
   // ветер по высоте и скорости; скрип зиплайна
   const alt = Math.min(1, player.pos.y / 120) * 0.7 + Math.min(1, player._horizLen() / 18) * 0.3;
@@ -304,11 +309,6 @@ function loop(now) {
   speedEl.textContent = `${Math.round(spd * 3.6)} км/ч`;
   energyFill.style.width = `${Math.round((player.energy / 3.5) * 100)}%`;
 
-  if (splitT > 0) {
-    splitT -= dt;
-    if (splitT <= 0) splitEl.classList.add('hidden');
-  }
-
   // подсказка про зиплайн держится 3 с после подхода
   let hint = '';
   if (player.state === 'air' || player.state === 'ground') {
@@ -333,5 +333,8 @@ function loop(now) {
   }
 
   renderer.render(scene, camera);
+  input.endFrame(); // конец кадра: нажатия читаются до очистки
 }
+
+requestAnimationFrame(loop);
 requestAnimationFrame(loop);

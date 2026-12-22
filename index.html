@@ -25,12 +25,13 @@
       position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px;
       border-radius: 50%; background: rgba(255,255,255,0.85); box-shadow: 0 0 4px rgba(0,0,0,0.6);
     }
-    #stats { position: absolute; left: 16px; top: 14px; font-size: 13px; text-shadow: 0 1px 3px rgba(0,0,0,0.7); }
+    #left { position: absolute; left: 16px; top: 14px; width: 190px; display: flex; flex-direction: column; gap: 8px; }
+    #stats { font-size: 13px; text-shadow: 0 1px 3px rgba(0,0,0,0.7); }
     #state { font-size: 20px; font-weight: 600; color: #ffd27f; margin-bottom: 2px; }
     #speed { font-size: 15px; color: #cfe0f0; }
-    #split { font-size: 14px; color: #8affc1; margin-top: 3px; }
+    #split { position: absolute; right: 16px; top: 76px; font-size: 14px; color: #8affc1; text-shadow: 0 1px 3px #000; }
     #fps { font-size: 12px; color: #7f8d9c; margin-top: 2px; }
-    #energyWrap { position: absolute; left: 16px; top: 86px; width: 180px; }
+    #energyWrap { width: 180px; }
     #energyLabel { font-size: 11px; color: #9fb2c8; margin-bottom: 3px; text-shadow: 0 1px 2px rgba(0,0,0,0.7); }
     #energyBar { height: 8px; background: rgba(255,255,255,0.15); border-radius: 4px; overflow: hidden; }
     #energyFill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff5340, #ffd27f); border-radius: 4px; }
@@ -40,7 +41,7 @@
       background: rgba(10,14,20,0.55); padding: 6px 14px; border-radius: 6px;
     }
     #cpHint {
-      position: absolute; left: 50%; top: 96px; transform: translateX(-50%);
+      position: absolute; left: 50%; top: 124px; transform: translateX(-50%); text-align: center;
       font-size: 15px; color: #cfe6ff; text-shadow: 0 1px 4px rgba(0,0,0,0.85);
       background: rgba(10,14,20,0.5); padding: 5px 12px; border-radius: 6px;
     }
@@ -51,7 +52,7 @@
     #finishBody { font-size: 15px; color: #dbe6f0; line-height: 1.6; white-space: pre-line; }
     .finHint { margin-top: 10px; font-size: 12px; color: #8fa2b4; }
     #mute { position: absolute; right: 16px; top: 16px; font-size: 13px; color: #ffd27f; text-shadow: 0 1px 3px #000; }
-    #nav { position: absolute; top: 84px; left: 50%; transform: translateX(-50%); text-align: center; color: #ffc53d; font-weight: 600; }
+    #nav { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); text-align: center; color: #ffc53d; font-weight: 600; }
     #arrow { font-size: 26px; display: inline-block; transition: transform 0.08s linear; }
     #navText { font-size: 13px; opacity: 0.85; }
     .devNote { margin-top: 8px; font-size: 11.5px; color: #8fa2b4; }
@@ -60,9 +61,12 @@
       #overlay h1 { font-size: 22px; }
       #overlay .keys { font-size: 11px; line-height: 1.35; max-height: 42vh; overflow-y: auto; }
       #controls { display: none; }
-      #nav { top: 62px; }
+      #left { width: 118px; gap: 6px; }
+      #state { font-size: 15px; } #speed { font-size: 12px; }
+      #nav { top: 78px; } #arrow { font-size: 20px; }
+      #cpHint { top: 126px; font-size: 13px; }
       #timer { font-size: 20px; top: 38px; }
-      #energyWrap { width: 120px; }
+      #energyWrap { width: 100px; }
     }
     #controls {
       position: absolute; left: 16px; bottom: 14px; font-size: 11.5px; color: #b8c6d4;
@@ -75,16 +79,18 @@
   <div id="app"></div>
   <div id="hud">
     <div id="crosshair"></div>
+    <div id="left">
     <div id="stats">
       <div id="state">Земля</div>
       <div id="speed">0 км/ч</div>
-      <div id="split" class="hidden"></div>
       <div id="fps"></div>
     </div>
     <div id="energyWrap">
       <div id="energyLabel">ЭНЕРГИЯ СТЕН</div>
       <div id="energyBar"><div id="energyFill"></div></div>
     </div>
+    </div>
+    <div id="split" class="hidden"></div>
     <div id="timer" class="hidden">0:00.0</div>
     <div id="finish" class="hidden"><div id="finishTitle"></div><div id="finishBody"></div><div class="finHint">R — заново · 1 курс · 2 крыши</div></div>
     <div id="mute" class="hidden">ЗВУК ВЫКЛ (M)</div>
