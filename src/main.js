@@ -357,7 +357,8 @@ if (new URLSearchParams(location.search).get('debug') === '1') {
 
   renderer.render(scene, camera);
   input.endFrame(); // конец кадра: нажатия читаются до очистки
+
+  requestAnimationFrame(loop); // следующий кадр — иначе цикл останавливается
 }
 
-requestAnimationFrame(loop);
 requestAnimationFrame(loop);

@@ -1,4 +1,5 @@
 // Headless smoke-тест: генерация мира + симуляция контроллера паркура.
+import { readFileSync } from 'node:fs';
 // Заглушка DOM-canvas для текстур.
 const fakeCtx = () => ({
   fillStyle: '', strokeStyle: '', lineWidth: 0,
@@ -671,6 +672,31 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
     check('стоять на баке башни можно', q.grounded && Math.abs(q.pos.y - tank.top) < 0.3,
       `y ${q.pos.y.toFixed(2)} vs ${tank.top.toFixed(2)}`);
   }
+}
+
+
+// 35) регрессия: цикл кадра обязан пересозывать себя, иначе игра замирает на 2 кадрах
+{
+  const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  // вырезаем тело function loop(...) со учётом строк и комментариев
+  const i = src.indexOf('function loop(');
+  check('loop найден в main.js', i >= 0);
+  let body = '', depth = 0, started = false;
+  for (let k = i; k < src.length; k++) {
+    const c = src[k], n = src[k + 1];
+    if (c === '/' && n === '/') { k = src.indexOf('\n', k); if (k < 0) break; continue; }
+    if (c === '/' && n === '*') { k = src.indexOf('*/', k) + 1; continue; }
+    if (c === '"' || c === "'" || c === '`') {
+      const q = c; k++;
+      while (k < src.length) { if (src[k] === '\\') { k++; continue; } if (src[k] === q) break; k++; }
+      continue;
+    }
+    if (c === '{') { depth++; started = true; }
+    else if (c === '}') { depth--; if (started && depth === 0) { body = src.slice(i, k); break; } }
+  }
+  check('тело цикла закрыто', body.length > 100, `${body.length} симв.`);
+  check('цикл пересозывает кадр', body.includes('requestAnimationFrame(loop)'));
+  check('вне цикла ровно один запуск', (src.match(/requestAnimationFrame\(loop\)/g) || []).length === 2);
 }
 
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
