@@ -9,3 +9,12 @@ Local model: Qwen4-35B-A3B on a 16 GB Mac, context window 64K. Keep context smal
 - One tool call per message when possible; put the reasoning summary in `content`, not in the command.
 - After edits: `npx vite build 2>&1 | tail -5` and `node test/smoke.mjs 2>&1 | tail -20`.
 - Do not re-read files you already know; trust `src/` layout: main.js, input.js, player.js, world.js, test/smoke.mjs.
+
+## Проверка в браузере (важно)
+Headless-проверка «0 JS-исключений» не доказывает, что игра жива: замороженный цикл
+кидает исключений ноль. После любых правок `src/main.js` сверять счётчик кадров —
+`?debug=1` даёт `window.__dbg.frames` (он обязан расти) и `window.__dbg.input`,
+`player`. Быстрый способ: CDP (`--remote-debugging-port=9222`, глобальный `WebSocket`
+в Node): навигация → `__dbg.input.locked = true` → `dispatchEvent(new KeyboardEvent('keydown',{code:'KeyW'}))`
+→ через секунду `player.pos` должен измениться. Регрессия зафиксирована тестом 35
+в `test/smoke.mjs` (тело `function loop(...)` должно содержать `requestAnimationFrame(loop)`).
