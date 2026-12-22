@@ -759,11 +759,15 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
 // 38) онлайн сквозным тестом: настоящий релей, два клиента видят друг друга
 {
   const { createServer } = await import('node:http');
-  const { startRelay } = await import('../server/relay.mjs');
+  let startRelay = null;
+  try { ({ startRelay } = await import('../server/relay.mjs')); } catch { console.log('SKIP сквозной тест онлайна: нет node:sqlite'); }
+  if (startRelay) await runOnlineE2E(createServer, startRelay);
+}
+
+async function runOnlineE2E(createServer, startRelay) {
   const N = await import('../src/net.js');
   const T = await import('three');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
   const http = createServer();
   const relay = await startRelay({ server: http, dbPath: ':memory:', minRunMs: 40 });
   await new Promise((r) => http.listen(0, '127.0.0.1', r));
