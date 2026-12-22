@@ -176,9 +176,12 @@ const finishTitle = document.getElementById('finishTitle');
 const finishBody = document.getElementById('finishBody');
 let best = {};
 try { best = JSON.parse(localStorage.getItem('redline.best') || '{}') || {}; } catch (e) { best = {}; }
+let top = {};
+try { top = JSON.parse(localStorage.getItem('redline.top') || '{}') || {}; } catch (e) { top = {}; }
 const session = new Session({
-  world, player, best,
+  world, player, best, top,
   save: (b) => { try { localStorage.setItem('redline.best', JSON.stringify(b)); } catch (e) {} },
+  saveTop: (t) => { try { localStorage.setItem('redline.top', JSON.stringify(t)); } catch (e) {} },
 });
 
 // DOM-реакция на события забега (вся логика — в Session)
@@ -187,10 +190,14 @@ session.onSplit = ({ prev, total, index, last }) => {
   splitEl.classList.remove('hidden');
   if (last) cpHintEl.textContent = 'Финиш!';
 };
-session.onFinish = ({ time, best: b, record, splits: sp }) => {
+session.onFinish = ({ time, best: b, record, splits: sp, top: tl, placement }) => {
+  const place = placement > 0 ? `Место в таблице: ${placement}` : '';
   finishTitle.textContent = record ? 'Новый рекорд!' : 'Финиш';
+  const table = tl.map((e, i) => `  ${i + 1}. ${fmt(e.t)} · seed ${e.seed}`).join('\n');
   finishBody.textContent =
-    `Время: ${fmt(time)}\nЛучшее: ${fmt(b)}\n` + sp.map((s, i) => `  ${i + 1}. ${fmt(s)}`).join('\n');
+    `Время: ${fmt(time)}\nЛучшее: ${fmt(b)}${place ? `\n${place}` : ''}\n` +
+    sp.map((s, i) => `  ${i + 1}. ${fmt(s)}`).join('\n') +
+    (table ? `\nТоп-${tl.length} по маршруту:\n${table}` : '');
   finishEl.classList.remove('hidden');
   timerEl.classList.add('hidden');
 };
@@ -227,7 +234,7 @@ if (new URLSearchParams(location.search).get('debug') === '1') {
     get finished() { return session.finished; },
     get frames() { return renderer.info.render.frame; },
     get route() { return world.route; },
-    resetRecords() { localStorage.removeItem('redline.best'); session.best = {}; },
+    resetRecords() { localStorage.removeItem('redline.best'); localStorage.removeItem('redline.top'); session.best = {}; session.top = {}; },
     teleport(i) { const c = world.checkpoints[i]; if (!c) return false;
       player.pos.set(c.x, c.y + 0.1, c.z); player.vel.set(0, 0, 0); return true; },
   };

@@ -1,13 +1,19 @@
 // Логика забега без DOM: таймер, маршруты, чекпоинты, рекорды.
 // Вынесено из main.js, чтобы это покрылось Node-тестами (именно здесь был баг с клавишами 1/2).
+import { mapSeed } from './world.js';
+
 export const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+export const TOP_N = 5;
 
 export class Session {
-  constructor({ world, player, best = {}, save = null }) {
+  constructor({ world, player, best = {}, top = {}, save = null, saveTop = null }) {
     this.world = world;
     this.player = player;
     this.best = best;
+    this.top = top || {}; // { маршрут: [{ t, seed }] } — таблица лучших
     this.save = save; // (best) => void — сохранение рекордов
+    this.saveTop = saveTop;
+    this.placement = 0; // место в таблице (1 = лучшее)
     this.runT = 0;
     this.runOn = false;
     this.finished = false;
@@ -103,8 +109,20 @@ export class Session {
       this.best[key] = this.runT;
       if (this.save) this.save(this.best);
     }
+    // таблица лучших по маршруту: сортировка по времени, храним seed для повторения
+    const list = (this.top[key] || []).slice();
+    list.push({ t: this.runT, seed: this.world.mapSeed ?? mapSeed() });
+    list.sort((a, b) => a.t - b.t);
+    const cut = list.slice(0, TOP_N);
+    const mine = this.world.mapSeed ?? mapSeed();
+    this.placement = cut.findIndex((e) => e.t === this.runT && e.seed === mine) + 1;
+    this.top[key] = cut;
+    if (this.saveTop) this.saveTop(this.top);
     if (this.onFinish) {
-      this.onFinish({ time: this.runT, best: this.best[key], record: this.record, splits: this.splits.slice() });
+      this.onFinish({
+        time: this.runT, best: this.best[key], record: this.record,
+        splits: this.splits.slice(), route: key, top: cut.slice(), placement: this.placement,
+      });
     }
     return true;
   }

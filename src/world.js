@@ -10,7 +10,12 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 // детерминированный ГСЧ (xorshift32) — карта воспроизводима по ?seed=
 let _seed = (Date.now() % 1000000) | 1;
 export function setSeed(v) { _seed = (Math.abs(v | 0) % 1000000) || 1; }
-export function getSeed() { return _seed; }
+export function mapSeed() { return _mapSeed; }
+export function getSeed() { return (_seed >>> 0) % 1000000 || 1; }
+
+// seed, которым построена карта: запоминается до прокрутки ГСЧ, чтобы
+// записанные результаты можно было повторить через ?seed=
+let _mapSeed = getSeed();
 function rnd() {
   _seed ^= _seed << 13; _seed ^= _seed >>> 17; _seed ^= _seed << 5;
   return ((_seed >>> 0) % 1000000) / 1000000;
@@ -89,6 +94,7 @@ export class World {
   }
 
   build() {
+    _mapSeed = getSeed();
     this._initBuckets();
     this._pickParks();
     this._ground();

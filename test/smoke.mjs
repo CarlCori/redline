@@ -595,6 +595,24 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
   check('рекорд записан в хранилище', saved.length === 1 && saved[0].course > 0, JSON.stringify(saved[0] || {}));
   check('9 сплитов', s.splits.length === 9, `${s.splits.length}`);
   check('формат времени', fmt(6.32) === '0:06.3' && fmt(75.4) === '1:15.4', `${fmt(6.32)} / ${fmt(75.4)}`);
+
+  // таблица лидеров: 7 забега → топ-5, сортировка, место
+  const s2 = new Session({ world: w, player, best: {}, top: {}, saveTop: null });
+  s2.best = {};
+  for (const t of [10, 8, 12, 7, 9, 11, 6]) {
+    w.resetCourse(); s2.reset(); s2.start(); s2.runT = t;
+    for (let i = 0; i < 9; i++) {
+      const cp = w.checkpoints[w.cpIndex];
+      if (!cp) break;
+      player.pos.x = cp.x; player.pos.z = cp.z; player.pos.y = cp.y + 1.2;
+      s2.update(1 / 60, {});
+    }
+  }
+  const tl = s2.top.course || [];
+  check('таблица лидеров: не больше 5 записей', tl.length === 5, `${tl.length}`);
+  check('таблица лидеров отсортирована', tl.every((e, i) => i === 0 || tl[i - 1].t <= e.t), tl.map((e) => e.t.toFixed(0)).join(','));
+  check('лучшее время в топе — около 6 с', tl[0] && tl[0].t >= 6 && tl[0].t < 6.3, tl[0] && tl[0].t.toFixed(2));
+  check('в записях есть seed для повторения', tl.every((e) => typeof e.seed === 'number' && e.seed > 0), JSON.stringify(tl[0] || {}));
 }
 
 
