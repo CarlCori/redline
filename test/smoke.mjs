@@ -854,6 +854,7 @@ async function runOnlineE2E(createServer, startRelay) {
   for (let i = 0; i < 40 && b.records.length === 0; i++) await sleep(50);
   check('рекорд пишется в базу и приходит обоим', b.records.length === 1 && b.records[0].name === 'Аня' && a.records[0].ms >= 40, JSON.stringify(b.records[0] || null));
 
+  check('токен отдаётся клиенту', /^[0-9a-f]{32}$/.test(String(a.token || '')), String(a.token || '').slice(0, 8));
   b.close();
   for (let i = 0; i < 40 && a.online !== 1; i++) await sleep(50);
   check('ушедший игрок исчезает', a.online === 1 && a.others.size === 0, `${a.online}`);
@@ -865,7 +866,6 @@ async function runOnlineE2E(createServer, startRelay) {
   c.token = a.token; c.connect();
   for (let i = 0; i < 60 && !c.id; i++) await sleep(50);
   check('токен даёт тот же профиль', !!c.id && c.id === a.id, `${c.id || '—'} vs ${a.id}`);
-  check('токен отдаётся клиенту', /^[0-9a-f]{32}$/.test(String(a.token || '')), String(a.token || '').slice(0, 8));
   c.close();
 
   // HTTP-API рекордов

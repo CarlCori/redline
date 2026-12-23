@@ -72,9 +72,14 @@ export class Net {
     };
     this.ws.onmessage = (ev) => this._onMessage(ev.data);
     this.ws.onerror = () => { this.status = 'error'; };
-    this.ws.onclose = () => {
+    this.ws.onclose = (ev) => {
       this.status = 'off';
       if (this._closed) return;
+      // нас подменила вторая вкладка с тем же профилем: берём новый токен и заходим заново
+      if (ev && ev.code === 4001) {
+        this.token = '';
+        try { localStorage.removeItem('rl:token'); } catch {}
+      }
       this.ws = null;
       this._clearOthers();
       this.online = 0;

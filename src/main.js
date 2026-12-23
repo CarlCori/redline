@@ -260,7 +260,7 @@ function updateRecLink() {
 updateRecLink();
 if (roomInfo) roomInfo.textContent = roomLabel();
 if (nickInput) {
-  nickInput.value = myName.persist ? myName.name : '';
+  nickInput.value = myName.name; // видим ник, даже анонимный «бегун-NNNN»
   nickInput.addEventListener('change', () => net.setName(nickInput.value));
   nickInput.addEventListener('keydown', (e) => e.stopPropagation());
 }
