@@ -1146,6 +1146,40 @@ const P = await import('../src/protocol.js');
   check('призрак: респавн/сброс гасит призрака', (b.sess.reset(), !b.sess.ghost.active), '');
 }
 
+
+// ---- 44: строковые хелперы UI (комната, сплит, карточка финиша) ----
+{
+  const U = await import('../src/ui.js');
+  check('ui: подпись комнаты по маршруту',
+    U.roomLabel({ route: 'roofs' }, 777) === 'Комната: крыши · сид 777' &&
+    U.roomLabel({ route: 'course' }, 123) === 'Комната: курс · сид 123', '');
+  check('ui: ссылка на рекорды своей комнаты',
+    U.recHref({ route: 'course' }, 12345) === 'records.html?route=course&seed=12345', '');
+  check('ui: дельта сплита подсказана знаком',
+    U.splitText(3, 10, -1.25).includes('−1.25 с') &&
+    U.splitText(3, 10, 2).includes('+2.00 с') &&
+    U.splitText(3, 10, null).endsWith('10.0 с'), '');
+  check('ui: заголовок карточки по рекорду',
+    U.finishTitle(true) === 'Новый рекорд!' && U.finishTitle(false) === 'Финиш', '');
+  const card = U.finishText({
+    time: 12.34, best: 20.5, record: true, splits: [3.2, 12.34],
+    top: [{ t: 10.2, seed: 12345 }], placement: 2, medal: 'gold',
+  }, [{ id: 1, name: 'Кеша', ms: 11500 }]);
+  check('ui: карточка финиша содержит время, медаль, место, топы',
+    card.includes('0:12.3') && card.includes('0:20.5') && card.includes('Золото') &&
+    card.includes('Место в таблице: 2') && card.includes('seed 12345') && card.includes('Кеша'), '');
+  check('ui: без медали и без места карточка короче',
+    !U.finishText({ time: 5, best: 5, splits: [5], top: [], placement: 0, medal: null })
+      .includes('Место в таблице'), '');
+  check('ui: мои забеги пустеют без истории',
+    U.myRunsText([]) === '' && U.myRunsText([{ ms: 12000 }, { ms: 9000 }]) === 'Мои забеги: 2 · лучшее 0:09.0', '');
+  check('ui: строка состояния по ситуации',
+    U.stateText({ finished: true, paused: false, player: {} }) === 'Финиш — R заново, Enter ещё раз' &&
+    U.stateText({ finished: false, paused: true, player: {} }) === 'Пауза — кликни, чтобы продолжить' &&
+    U.stateText({ finished: false, paused: false, player: { sliding: true } }) === 'ПОДКАТ' &&
+    U.stateText({ finished: false, paused: false, player: { state: 'zip' } }) === U.STATE_NAMES.zip, '');
+}
+
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 
