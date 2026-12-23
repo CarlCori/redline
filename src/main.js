@@ -243,6 +243,15 @@ const copyLink = document.getElementById('copyLink');
 function roomLabel() {
   return `Комната: ${world.route === 'roofs' ? 'крыши' : 'курс'} · сид ${mapSeed()}`;
 }
+// мои забеги (история с сервера): сколько и лучшее время
+const myRuns = document.getElementById('myRuns');
+function updateMyRuns() {
+  if (!myRuns) return;
+  const h = net.info().history;
+  if (!h.length) { myRuns.textContent = ''; return; }
+  const best = h.reduce((m, r) => Math.min(m, r.ms), Infinity);
+  myRuns.textContent = `Мои забеги: ${h.length} · лучшее ${fmt(best / 1000)}`;
+}
 // «Рекорды» открывают таблицу именно нашей комнаты
 function updateRecLink() {
   const rl = document.getElementById('recLink');
@@ -290,6 +299,7 @@ session.onSplit = ({ prev, total, index, last }) => {
   if (last) cpHintEl.textContent = 'Финиш!';
 };
 let recSig = ''; // подпись онлайн-топа
+let histSig = '';
 let lastFinish = null; // данные последнего забега — карточку перерисовываем и при новых рекордах
 session.onFinish = ({ time, best: b, record, splits: sp, top: tl, placement }) => {
   lastFinish = { time, b, record, sp, tl, placement };
@@ -371,6 +381,9 @@ function loop(now) {
     wasRunOn = session.runOn;
   }
   net.update(dt, player);
+
+  const hsig = net.info().history.map((r) => r.ms).join(',');
+  if (hsig !== histSig) { histSig = hsig; updateMyRuns(); }
 
   // онлайн-топ на карточке финиша — свежий: перерисовываем, когда сервер прислал новые рекорды
   if (session.finished && !finishEl.classList.contains('hidden')) {
