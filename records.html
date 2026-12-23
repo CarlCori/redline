@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>REDLINE — рекорды</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0e1116; color: #e8edf4; font: 15px/1.5 system-ui, sans-serif; }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: .04em; }
+  .sub { color: #8b98a9; margin: 0 0 18px; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  input { background: #171d26; border: 1px solid #2a3441; color: #e8edf4; border-radius: 8px; padding: 8px 10px; font: inherit; }
+  input[name=seed] { width: 130px; }
+  button { background: #f2c14e; color: #1a1408; border: 0; border-radius: 8px; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #222b36; }
+  th { color: #8b98a9; font-weight: 500; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
+  td.n { color: #8b98a9; width: 34px; }
+  td.t { font-variant-numeric: tabular-nums; }
+  .empty { color: #8b98a9; padding: 18px 0; }
+  a { color: #f2c14e; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>REDLINE — рекорды</h1>
+  <p class="sub">Топ забегов в комнате «маршрут + сид». Таблица живёт на сервере.</p>
+  <form id="f">
+    <input name="route" value="city" placeholder="маршрут" size="10">
+    <input name="seed" value="12345" placeholder="сид" inputmode="numeric">
+    <input name="limit" value="10" placeholder="сколько" size="6" inputmode="numeric">
+    <button type="submit">Показать</button>
+  </form>
+  <table><thead><tr><th>#</th><th>Кто</th><th>Время</th><th>Чекпоинты</th></tr></thead><tbody id="tb"></tbody></table>
+  <p class="empty" id="st"></p>
+  <p><a href="./">← вернуться в игру</a></p>
+</div>
+<script>
+  const fmt = (ms) => (ms / 1000).toFixed(2) + ' с';
+  const st = document.getElementById('st'), tb = document.getElementById('tb');
+  async function load() {
+    const p = new URLSearchParams(new FormData(document.getElementById('f')));
+    try {
+      const r = await fetch('api/records?' + p.toString(), { cache: 'no-store' });
+      const j = await r.json();
+      tb.innerHTML = (j.list || []).map((x, i) =>
+        `<tr><td class="n">${i + 1}</td><td>${escapeHtml(x.name)}</td><td class="t">${fmt(x.ms)}</td><td>${x.cps}</td></tr>`).join('');
+      st.textContent = (j.list || []).length ? '' : 'В этой комнате ещё никто не финишировал.';
+    } catch (e) { st.textContent = 'Сервер рекордов недоступен.'; }
+  }
+  const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); load(); });
+  load();
+  setInterval(load, 10000);
+</script>
+</body>
+</html>

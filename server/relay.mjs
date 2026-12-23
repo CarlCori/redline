@@ -1,35 +1,58 @@
-// Релей REDLINE: комнаты по «маршрут:сид», рассылка состояний, таймер забега, рекорды в SQLite.
-// Запуск: node server/relay.mjs   (порт 8790, за nginx /redline/ws)
+// Релей REDLINE: комнаты по «маршрут:сид», рассылка состояний, таймер забега,
+// профили с токенами, история забегов и HTTP-API рекордов.
+// Запуск: node server/relay.mjs  (порт 8790, за nginx /redline/ws и /redline/api)
+import http from 'node:http';
+import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { VERSION, MAX_PLAYERS, BROADCAST_HZ, MAX_SPEED, MAX_JUMP, MIN_RUN_MS, cleanName, roomKey, saneState, sortRecords } from '../src/protocol.js';
 
 const ROOM_TTL_MS = 120_000;
+const TOKEN_TTL_MS = 60 * 60 * 24 * 30 * 1000; // сессия на 30 дней
 
 function openDb(path) {
   const db = new DatabaseSync(path);
   db.exec(`
+    CREATE TABLE IF NOT EXISTS players (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY, player TEXT NOT NULL, expires INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS runs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      player TEXT NOT NULL,
-      route TEXT NOT NULL,
-      seed INTEGER NOT NULL,
-      ms INTEGER NOT NULL,
-      cps INTEGER NOT NULL,
-      created_at INTEGER NOT NULL
+      player TEXT NOT NULL, pid TEXT NOT NULL,
+      route TEXT NOT NULL, seed INTEGER NOT NULL,
+      ms INTEGER NOT NULL, cps INTEGER NOT NULL, created_at INTEGER NOT NULL
     );
+  `);
+  // миграция: в старой базе у runs не было pid (привязки к профилю) — до индексов
+  const cols = db.prepare('PRAGMA table_info(runs)').all().map((c) => c.name);
+  if (cols.length && !cols.includes('pid')) db.exec("ALTER TABLE runs ADD COLUMN pid TEXT NOT NULL DEFAULT ''");
+  db.exec(`
     CREATE INDEX IF NOT EXISTS runs_room ON runs(route, seed, ms);
+    CREATE INDEX IF NOT EXISTS runs_player ON runs(pid, created_at);
   `);
   return db;
 }
 
-export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1', server = null, broadcastHz = BROADCAST_HZ, minRunMs = MIN_RUN_MS } = {}) {
+export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1', server = null,
+  broadcastHz = BROADCAST_HZ, minRunMs = MIN_RUN_MS } = {}) {
   const db = dbPath === ':memory:' ? openDb(':memory:') : openDb(dbPath);
-  const insRun = db.prepare('INSERT INTO runs (player, route, seed, ms, cps, created_at) VALUES (?,?,?,?,?,?)');
-  const topRuns = db.prepare('SELECT player, ms, cps FROM runs WHERE route = ? AND seed = ? ORDER BY ms ASC, cps ASC LIMIT 10');
+  const qPlayer = db.prepare('SELECT id, name FROM players WHERE id = ?');
+  const insPlayer = db.prepare('INSERT INTO players (id, name, created_at, last_seen) VALUES (?,?,?,?)');
+  const setName = db.prepare('UPDATE players SET name = ?, last_seen = ? WHERE id = ?');
+  const qSession = db.prepare('SELECT player, expires FROM sessions WHERE token = ?');
+  const insSession = db.prepare('INSERT INTO sessions (token, player, expires) VALUES (?,?,?)');
+  const touchSession = db.prepare('UPDATE sessions SET expires = ? WHERE token = ?');
+  const insRun = db.prepare('INSERT INTO runs (player, pid, route, seed, ms, cps, created_at) VALUES (?,?,?,?,?,?,?)');
+  const topRuns = db.prepare('SELECT player, ms, cps FROM runs WHERE route = ? AND seed = ? ORDER BY ms ASC, cps ASC LIMIT ?');
+  const histRuns = db.prepare('SELECT route, seed, ms, cps, created_at FROM runs WHERE pid = ? ORDER BY created_at DESC LIMIT ?');
+
   const rooms = new Map();
-  let nextId = 1;
+  let seq = 1;
+  const nowId = () => `p${(seq++).toString(36)}${crypto.randomBytes(2).toString('hex')}`;
 
   const room = (key) => {
     let r = rooms.get(key);
@@ -41,15 +64,41 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
     const raw = JSON.stringify(msg);
     for (const p of r.players.values()) if (p.ws.readyState === 1) p.ws.send(raw);
   };
-  const sendRecords = (r) => {
-    const [route, seed] = r.key.split(':');
-    const list = sortRecords(topRuns.all(route, Number(seed)).map((x) => ({ name: x.player, ms: x.ms, cps: x.cps })));
-    broadcast(r, { t: 'records', list });
+  const recordsOf = (key, limit = 10) => {
+    const [route, seed] = key.split(':');
+    return sortRecords(topRuns.all(route, Number(seed), limit).map((x) => ({ name: x.player, ms: x.ms, cps: x.cps })));
+  };
+  const sendRecords = (r) => broadcast(r, { t: 'records', list: recordsOf(r.key) });
+
+  // ---- HTTP-API: рекорды и здоровье ----
+  const api = (req, res) => {
+    const u = new URL(req.url, 'http://localhost');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store');
+    const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
+    if (u.pathname === '/redline/api/health') {
+      return send(200, { ok: true, rooms: rooms.size, players: [...rooms.values()].reduce((n, r) => n + r.players.size, 0), ver: VERSION });
+    }
+    if (u.pathname === '/redline/api/records') {
+      const route = (u.searchParams.get('route') || 'city').slice(0, 24);
+      const seed = Number(u.searchParams.get('seed') || 0) || 0;
+      const limit = Math.min(Math.max(Number(u.searchParams.get('limit') || 10), 1), 50);
+      return send(200, { route, seed, list: recordsOf(roomKey(route, seed), limit) });
+    }
+    return send(404, { error: 'нет такого endpoint' });
   };
 
-  // если отдали свой http-сервер — работаем поверх него (удобно для тестов и за nginx)
-  const wss = server ? new WebSocketServer({ server, maxPayload: 4096 })
-                     : new WebSocketServer({ port, host, maxPayload: 4096 });
+  // ---- WebSocket ----
+  // один http-сервер: API по /redline/api и WebSocket по /redline/ws
+  const srv = server || http.createServer((req, res) => api(req, res));
+  const wss = new WebSocketServer({ server: srv, maxPayload: 4096 });
+
+  const issue = (name) => {
+    const id = nowId(), token = crypto.randomBytes(16).toString('hex'), t = Date.now();
+    insPlayer.run(id, name, t, t);
+    insSession.run(token, id, t + TOKEN_TTL_MS);
+    return { id, token };
+  };
 
   wss.on('connection', (ws) => {
     let me = null, r = null;
@@ -61,16 +110,30 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
       let m; try { m = JSON.parse(raw); } catch { return; }
       if (!m || typeof m.t !== 'string') return;
 
-      if (m.t === 'join') {
+      if (m.t === 'join' || m.t === 'hello') {
         if (me) return;
         const route = String(m.route || 'city').slice(0, 24);
         const seed = Number.isFinite(+m.seed) ? +m.seed : 0;
         r = room(roomKey(route, seed));
         if (r.players.size >= MAX_PLAYERS) { ws.send(JSON.stringify({ t: 'full' })); ws.close(); return; }
-        me = { id: `p${nextId++}`, name: cleanName(m.name), state: { x: 0, y: 0, z: 0, yaw: 0, spd: 0, air: 0, st: 'ground' }, last: null, ws };
-        r.players.set(me.id, me);
-        ws.send(JSON.stringify({ t: 'joined', id: me.id, room: r.key, players: roster(r), ver: VERSION, t0: r.t0 || 0 }));
-        broadcast(r, { t: 'join', id: me.id, name: me.name, state: me.state });
+
+        // профиль: действующий токен — переиспользуем, иначе заводим новый
+        const want = cleanName(m.name);
+        const sess = m.token ? qSession.get(String(m.token).slice(0, 64)) : null;
+        const old = sess && sess.expires > Date.now() ? qPlayer.get(sess.player) : null;
+        let id, token, name;
+        if (old) {
+          id = old.id; token = String(m.token).slice(0, 64); name = want || old.name;
+          touchSession.run(Date.now() + TOKEN_TTL_MS, token);
+        } else {
+          ({ id, token } = issue(want)); name = want;
+        }
+        setName.run(name, Date.now(), id);
+
+        me = { id, token, name, state: { x: 0, y: 0, z: 0, yaw: 0, spd: 0, air: 0, st: 'ground' }, last: null, ws };
+        r.players.set(id, me);
+        ws.send(JSON.stringify({ t: 'joined', id, token, name, room: r.key, players: roster(r), ver: VERSION, t0: r.t0 || 0 }));
+        broadcast(r, { t: 'join', id, name, state: me.state });
         sendRecords(r);
         return;
       }
@@ -96,9 +159,14 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
         const cps = Number.isFinite(+m.cps) ? +m.cps : 0;
         const [route, seed] = r.key.split(':');
         r.t0 = 0;
-        insRun.run(me.name, route, Number(seed), Math.round(ms), cps, Date.now());
+        insRun.run(me.name, me.id, route, Number(seed), Math.round(ms), cps, Date.now());
         broadcast(r, { t: 'finished', id: me.id, name: me.name, ms, cps });
         sendRecords(r);
+        return;
+      }
+      if (m.t === 'history') {
+        const list = histRuns.all(me.id, 20).map((x) => ({ route: x.route, seed: x.seed, ms: x.ms, cps: x.cps, at: x.created_at }));
+        ws.send(JSON.stringify({ t: 'history', list }));
         return;
       }
       if (m.t === 'ping') { ws.send(JSON.stringify({ t: 'pong', c: m.c, now: Date.now() })); return; }
@@ -125,13 +193,15 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
     for (const [key, r] of rooms) if (!r.players.size && now - (r.lastEmpty || now) > ROOM_TTL_MS) rooms.delete(key);
   }, 30_000);
 
+  if (!server) srv.listen(port, host);
+
   return {
-    wss, rooms, db,
+    wss, rooms, db, api,
     async close() {
       clearInterval(push); clearInterval(sweep);
       for (const c of wss.clients) c.terminate();
       await new Promise((r) => wss.close(r));
-      if (server) await new Promise((r) => server.close(r));
+      await new Promise((r) => srv.close(r));
       db.close();
     },
   };

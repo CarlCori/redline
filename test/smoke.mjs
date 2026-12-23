@@ -804,6 +804,28 @@ async function runOnlineE2E(createServer, startRelay) {
   b.close();
   for (let i = 0; i < 40 && a.online !== 1; i++) await sleep(50);
   check('ушедший игрок исчезает', a.online === 1 && a.others.size === 0, `${a.online}`);
+  for (let i = 0; i < 40 && a.history.length === 0; i++) await sleep(50);
+  check('история забега приходит игроку', a.history.length === 1 && a.history[0].ms >= 40, `${a.history.length}`);
+
+  // профиль по токену: тот же токен — тот же id, новое соединение
+  const c = new N.Net({ scene: new T.Scene(), route: 'city', seed: 7, name: 'Аня', url, persist: false });
+  c.token = a.token; c.connect();
+  for (let i = 0; i < 60 && !c.id; i++) await sleep(50);
+  check('токен даёт тот же профиль', !!c.id && c.id === a.id, `${c.id || '—'} vs ${a.id}`);
+  check('токен отдаётся клиенту', /^[0-9a-f]{32}$/.test(String(a.token || '')), String(a.token || '').slice(0, 8));
+  c.close();
+
+  // HTTP-API рекордов
+  const api = (url) => new Promise((resolve) => {
+    const res = { code: 0, body: '', writeHead(c) { this.code = c; }, setHeader() {}, end(b) { this.body = b; resolve(this); } };
+    relay.api({ url, method: 'GET' }, res);
+  });
+  const recApi = JSON.parse((await api('/redline/api/records?route=city&seed=7&limit=5')).body);
+  check('API рекордов отдаёт таблицу', recApi.list.length === 1 && recApi.list[0].name === 'Аня' && recApi.list[0].ms >= 40, JSON.stringify(recApi.list[0] || null));
+  const health = JSON.parse((await api('/redline/api/health')).body);
+  check('API здоровья отвечает', health.ok === true && health.ver === 1, JSON.stringify(health));
+  check('неизвестный endpoint — 404', (await api('/redline/api/нет')).code === 404, '');
+
   a.close();
   await relay.close();
 }

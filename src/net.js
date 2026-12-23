@@ -26,6 +26,9 @@ export class Net {
     this.seed = seed | 0;
     this.persist = persist !== false;
     this.name = cleanName(name || this._storedName());
+    this.token = this._storedToken();
+    this.id = '';
+    this.history = [];
     this.url = url;
     this.status = 'off';
     this.online = 0;
@@ -46,13 +49,26 @@ export class Net {
 
   _rememberName(n) { try { localStorage.setItem('rl:name', n); } catch {} }
 
+  // профиль: токен сессии живёт в localStorage, имя подтягивается с сервера
+  _storedToken() { try { return localStorage.getItem('rl:token') || ''; } catch { return ''; } }
+
+  // токен храним всегда (даже без ?name=) — иначе анонимный бегун каждый раз новый профиль
+  _rememberToken(t) {
+    if (!t) return;
+    this.token = t;
+    try { localStorage.setItem('rl:token', t); } catch {}
+  }
+
+  // история моих забегов — приходит сервером по запросу
+  requestHistory() { this.send({ t: 'history' }); }
+
   connect() {
     if (this.ws || typeof WebSocket === 'undefined' || !this.url) { this.status = 'off'; return; }
     this.status = 'connecting';
     try { this.ws = new WebSocket(this.url); } catch { this.status = 'off'; this.ws = null; return; }
     this.ws.onopen = () => {
       this.status = 'online';
-      this.send({ t: 'join', ver: VERSION, name: this.name, route: this.route, seed: this.seed });
+      this.send({ t: 'join', ver: VERSION, name: this.name, route: this.route, seed: this.seed, token: this.token });
     };
     this.ws.onmessage = (ev) => this._onMessage(ev.data);
     this.ws.onerror = () => { this.status = 'error'; };
@@ -72,6 +88,10 @@ export class Net {
     if (!m) return;
     if (m.t === 'joined') {
       this.selfId = m.id;
+      this.id = m.id;
+      this._rememberToken(m.token);
+      if (m.name && m.name !== this.name) { this.name = m.name; if (this.persist) this._rememberName(m.name); }
+      this.requestHistory();
       if (this.persist) this._rememberName(this.name); // случайный ник не запоминаем
       for (const p of (m.players || [])) if (p.id !== this.selfId) this._addOther(p);
       this.online = this.others.size + 1;
@@ -90,7 +110,8 @@ export class Net {
       this.online = this.others.size + 1;
     } else if (m.t === 'leave') { this._removeOther(m.id); this.online = this.others.size + 1; }
     else if (m.t === 'run') { this.t0 = m.t0 || Date.now(); }
-    else if (m.t === 'finished') { this.lastFinish = m; }
+    else if (m.t === 'finished') { this.lastFinish = m; this.requestHistory(); } // история забегов обновляется
+    else if (m.t === 'history') { this.history = m.list || []; }
     else if (m.t === 'records') { this.records = sortRecords(m.list || []); }
     else if (m.t === 'pong') { this.rt = Math.max(0, Date.now() - (m.c || Date.now())); }
     else if (m.t === 'full') { this.status = 'full'; }
@@ -139,7 +160,7 @@ export class Net {
   timer() { return this.t0 ? (Date.now() - this.t0) / 1000 : 0; }
 
   info() {
-    return { status: this.status, online: this.online, rt: this.rt, records: this.records, timer: this.timer(), finish: this.lastFinish };
+    return { status: this.status, online: this.online, id: this.id, rt: this.rt, records: this.records, history: this.history, timer: this.timer(), finish: this.lastFinish };
   }
 
   update(dt, player) {

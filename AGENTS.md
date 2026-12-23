@@ -26,3 +26,10 @@ Headless-проверка «0 JS-исключений» не доказывае�
 протокола (`src/protocol.js`) обязаны проходить через оба: клиент и сервер читают один файл.
 Правки `src/main.js` — по-прежнему сверять `__dbg.frames`; онлайн-счётчик виден в HUD
 и в `window.__dbg.net`.
+
+## Профили и рекорды
+Релей держит один http-сервер: WebSocket по `/redline/ws` и API по `/redline/api/`
+(`records`, `health`). Профиль — строка `players` плюс сессия `sessions` (токен 30 дней),
+забег пишется в `runs` с `pid`. В `openDb` сначала CREATE TABLE, потом миграция `ALTER TABLE runs
+ADD COLUMN pid`, и только потом индексы — иначе `CREATE INDEX … ON runs(pid)` падает на старой базе.
+Проверка: `node /tmp/dbq.mjs` на сервере считает строки, `curl /redline/api/health` — жив ли релей.
