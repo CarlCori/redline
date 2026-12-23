@@ -57,7 +57,7 @@ npm run check    # тесты + сборка
 Локально: `node server/relay.mjs` (порт 8790) и `npm run dev` — клиент сам пойдёт на `ws://127.0.0.1:8790`.
 
 ## Деплой
-`npm run build` → содержимое `dist/` кладётся в `/var/www/redline/` на `46.16.36.129`
+`npm run build` → содержимое `dist/` кладётся в `/var/www/redline/` на сервер
 (nginx отдаёт `/redline/`). Старые `index-*.js` удаляются, чтобы не накапливались.
 
 Релей на сервере: `~/redline-server` (`server/relay.mjs` + `src/protocol.js`, пакет `ws`),
