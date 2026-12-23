@@ -29,7 +29,7 @@
   <p class="sub">Топ забегов в комнате «маршрут + сид». Таблица живёт на сервере.</p>
   <form id="f">
     <input name="route" value="course" placeholder="маршрут" size="10">
-    <input name="seed" value="12345" placeholder="сид" inputmode="numeric">
+    <input name="seed" value="" placeholder="сид" inputmode="numeric">
     <input name="limit" value="10" placeholder="сколько" size="6" inputmode="numeric">
     <button type="submit">Показать</button>
   </form>
@@ -54,7 +54,9 @@
   // ?route=roofs&seed=7 в адресе — открываем именно эту комнату
   const q = new URLSearchParams(location.search);
   if (q.get('route')) document.querySelector('[name=route]').value = q.get('route').slice(0, 24);
-  if (q.get('seed')) document.querySelector('[name=seed]').value = q.get('seed').slice(0, 12);
+  // без ?seed показываем комнату «забега дня» (сид = день по МСК)
+  const day = 100000 + (Math.floor((Date.now() + 3 * 3600e3) / 86400000) % 900000);
+  document.querySelector('[name=seed]').value = (q.get('seed') || String(day)).slice(0, 12);
   document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); load(); });
   load();
   setInterval(load, 10000);
