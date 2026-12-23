@@ -605,23 +605,21 @@ export class World {
   _roofReach() {
     const roofs = this.colliders.filter(c => c.roof && c.top >= 7);
     const pipes = this.colliders.filter(c => c.t === 'l');
-    const land = [];
-    for (const z of this.ziplines) {
-      if (z.aIn) land.push(z.aIn);
-      if (z.bIn) land.push(z.bIn);
-    }
+    // прилёт зипа — только конец bIn: с конца aIn зип улетает, а не приземляется
+    const land = this.ziplines.map((z) => z.bIn).filter(Boolean);
     const ok = roofs.map((c) => {
       const cx = (c.minX + c.maxX) / 2, cz = (c.minZ + c.maxZ) / 2, hw = (c.maxX - c.minX) / 2, hd = (c.maxZ - c.minZ) / 2;
       const pipe = pipes.some((q) => q.top >= c.top - 0.8 && Math.abs(q.x - cx) <= hw + 1.5 && Math.abs(q.z - cz) <= hd + 1.5);
       const zip = land.some((q) => Math.abs(q.y - c.top) < 3 && q.x >= c.minX - 0.5 && q.x <= c.maxX + 0.5 && q.z >= c.minZ - 0.5 && q.z <= c.maxZ + 0.5);
-      return { c, cx, cz, hw, hd, ok: pipe || zip };
+      return { c, cx, cz, hw, hd, pipe, zip, ok: pipe || zip };
     });
-    // переходы кровля→кровля: соседние крыши в 2.5 м считаются достижимыми
+    // переходы кровля→кровля: сосед по высоте (|Δh| ≤ 1.5 м) и в 2.5 м по зазору
     for (let round = 0; round < 6; round++) {
       let moved = false;
       for (const r of ok) {
         if (r.ok) continue;
         const near = ok.some((q) => q.ok && q !== r
+          && Math.abs(q.c.top - r.c.top) <= 1.5
           && Math.abs(q.cx - r.cx) <= q.hw + r.hw + 2.5 && Math.abs(q.cz - r.cz) <= q.hd + r.hd + 2.5);
         if (near) { r.ok = true; moved = true; }
       }
@@ -632,14 +630,18 @@ export class World {
 
   _buildRoutes() {
     // маршрут: только достижимые кровли, без декора в центре (башня не на чекпоинте)
-    const near = this._roofReach()
-      .filter(r => r.ok && this._clearLanding(r.cx, r.cz, r.c.top))
-      .map(r => ({ c: r.c, d: Math.hypot(r.cx - 190, r.cz - 200) }))
-      .sort((a, b) => a.d - b.d)
-      .slice(0, 6);
+    const good = this._roofReach().filter(r => r.ok && this._clearLanding(r.cx, r.cz, r.c.top));
+    // сначала крыши, на которые можно забраться по трубе; если их мало — добавляем остальные достижимые
+    const pick = (arr, n) => arr
+      .map(r => ({ r, c: r.c, d: Math.hypot(r.cx - 190, r.cz - 200) }))
+      .sort((a, b) => a.d - b.d).slice(0, n);
+    const withPipe = pick(good.filter(r => r.pipe), 6);
+    const rest = pick(good.filter(r => !r.pipe && !withPipe.some(w => w.r === r)), 6 - withPipe.length);
+    const near = [...withPipe, ...rest].sort((a, b) => a.d - b.d);
     const pts = [{ x: 190, z: 200, y: 0, r: 6, hint: 'Старт маршрута по крышам', start: true }];
-    for (const { c } of near) {
-      pts.push({ x: (c.minX + c.maxX) / 2, z: (c.minZ + c.maxZ) / 2, y: c.top, r: 5, hint: `Крыша ${c.top.toFixed(0)} м — ищи трубу` });
+    for (const { c, r } of near) {
+      const how = r.pipe ? 'ищи трубу' : (r.zip ? 'прилетай зипом' : 'переход с соседней крыши');
+      pts.push({ x: (c.minX + c.maxX) / 2, z: (c.minZ + c.maxZ) / 2, y: c.top, r: 5, hint: `Крыша ${c.top.toFixed(0)} м — ${how}` });
     }
     pts.push({ x: 190, z: 200, y: 0, r: 6, hint: 'Финиш: вернись на площадь' });
     this.roofRoute = pts;

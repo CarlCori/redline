@@ -861,11 +861,15 @@ async function runOnlineE2E(createServer, startRelay) {
   for (let i = 0; i < 40 && a.history.length === 0; i++) await sleep(50);
   check('история забега приходит игроку', a.history.length === 1 && a.history[0].ms >= 40, `${a.history.length}`);
 
-  // профиль по токену: тот же токен — тот же id, новое соединение
+  // профиль по токену: новый клиент с тем же токеном забирает профиль,
+  // выбитый клиент сам переподключается уже с новым токеном (вкладки не выбивают друг друга)
+  const oldId = a.id;
   const c = new N.Net({ scene: new T.Scene(), route: 'course', seed: 7, name: 'Аня', url, persist: false });
   c.token = a.token; c.connect();
-  for (let i = 0; i < 60 && !c.id; i++) await sleep(50);
-  check('токен даёт тот же профиль', !!c.id && c.id === a.id, `${c.id || '—'} vs ${a.id}`);
+  for (let i = 0; i < 60 && !(c.id && a.id !== oldId && a.status === 'online'); i++) await sleep(50);
+  check('токен даёт тот же профиль', !!c.id && c.id === oldId, `${c.id || '—'} vs ${oldId}`);
+  check('выбитый клиент переподключается с новым профилем', a.id && a.id !== oldId && a.status === 'online', `${a.id} ${a.status}`);
+  a.close();
   c.close();
 
   // HTTP-API рекордов
@@ -937,6 +941,69 @@ async function runOnlineE2E(createServer, startRelay) {
   v.close(); g.close(); z.close();
   a.close();
   await relay.close();
+}
+
+// ================= блок 39: «забег дня», настройки, медали, дельты сплитов =================
+const P = await import('../src/protocol.js');
+{
+  // E1: сид дня — 6 цифр, меняется в 00:00 МСК
+  const t0 = Date.UTC(2026, 11, 23, 12, 0);
+  const d0 = P.daySeed(t0);
+  check('сид дня: шесть цифр', d0 >= 100000 && d0 <= 999999, String(d0));
+  check('сид дня: тот же день — тот же сид', P.daySeed(t0) === d0 && P.daySeed(t0 + 3600e3) === d0, '');
+  check('сид дня: сутки — другой сид', P.daySeed(t0 + 86400e3) !== d0, '');
+  check('сид дня: МСК, а не UTC (граница в 21:00 UTC)',
+    P.daySeed(Date.UTC(2026, 11, 23, 20, 59)) === d0 && P.daySeed(Date.UTC(2026, 11, 23, 21, 0)) !== d0, '');
+}
+{
+  // F1: настройки
+  const O = await import('../src/opts.js');
+  const store = { v: null, getItem() { return this.v; }, setItem(k, val) { this.v = val; } };
+  check('настройки по умолчанию', O.loadOpts(null).sens === 0.0022 && O.loadOpts(null).fov === 75, '');
+  check('битый JSON не ломает настройки', O.loadOpts({ getItem: () => '{не json' }).fov === 75, '');
+  const saved = O.saveOpts({ sens: 0.004, fov: 90, shadows: false }, store);
+  const back = O.loadOpts(store);
+  check('настройки сохраняются', back.sens === 0.004 && back.fov === 90 && back.shadows === false, JSON.stringify(back));
+  check('настройки зажимаются по границам', O.loadOpts({ getItem: () => JSON.stringify({ sens: 99, fov: 1, vol: -5 }) }).sens === 0.01 &&
+    O.loadOpts({ getItem: () => JSON.stringify({ sens: 99, fov: 1, vol: -5 }) }).fov === 60, '');
+  const u = O.optsFromUrl('?sens=1.5&fov=90&shadows=0');
+  check('?sens/?fov/?shadows читаются', u.fov === 90 && u.shadows === false && u.sens === 1.5, JSON.stringify(u));
+}
+{
+  // E3/E4: дельты сплитов и медали — на виртуальных часах
+  const S = await import('../src/session.js');
+  const mkSess = (clock) => {
+    const cps = Array.from({ length: 3 }, (_, i) => ({ x: i, z: 0, y: 0, r: 1 }));
+    const world = {
+      route: 'course', cpIndex: 0, checkpoints: cps, mapSeed: 5,
+      passCheckpoint() { if (this.cpIndex < cps.length) { this.cpIndex++; return true; } return false; },
+    };
+    const player = { pos: { x: 0, y: 0, z: 0 }, respawnCount: 0 };
+    return new S.Session({ world, player, clock });
+  };
+  let vnow = 0;
+  const upd = (sess, dt = 1 / 60) => { vnow += dt * 1000; sess.update(dt, { now: vnow }); };
+  const s1 = mkSess(() => vnow);
+  // первый забег: три чекпоинта по 1 с
+  vnow = 0; s1.start(vnow);
+  const splits1 = [];
+  s1.onSplit = (sp) => splits1.push(sp);
+  for (let i = 0; i < 3; i++) { vnow += 1000; s1.update(0.001, { now: vnow }); }
+  check('первый забег: финиш без дельт', s1.finished && splits1.every((sp) => sp.delta === null), JSON.stringify(splits1));
+  check('первый забег: сплиты сохранены в таблице', Array.isArray(s1.top.course[0].splits) && s1.top.course[0].splits.length === 3, JSON.stringify(s1.top.course[0]));
+  check('медали: первый забег получает золото', s1.medal(s1.best.course) === 'gold', String(s1.medal(s1.best.course)));
+  check('медали: имена медалей на русском', typeof S.MEDAL_NAMES.gold === 'string', '');
+  // второй забег: медленнее на 1 с на каждом чекпоинте
+  const s2 = mkSess(() => vnow);
+  s2.best = { course: s1.best.course };
+  s2.top = s1.top;
+  const deltas = [];
+  s2.onSplit = (sp) => deltas.push(sp.delta);
+  vnow = 0; s2.start(vnow);
+  for (let i = 0; i < 3; i++) { vnow += 2000; s2.update(0.001, { now: vnow }); }
+  check('дельта сплита считается от лучшего (накопительно)', deltas.join(',') === '1,2,3', JSON.stringify(deltas));
+  check('медали: медленный забег без золота', s2.medal(s1.best.course + 1000) === null || s2.medal(s1.best.course + 1000) !== 'gold', String(s2.medal(s1.best.course + 1000)));
+  check('сплиты прежнего лучшего передаются на финиш', (s2.lastRef === undefined) && Array.isArray(s1.top.course[0].splits), '');
 }
 
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);

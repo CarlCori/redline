@@ -41,6 +41,9 @@ export class Net {
     this.t0 = 0;
     this.acc = 0;
     this.rt = 0;
+    this._tries = 0;
+    this._retry = null;
+    this._connTimer = null;
   }
 
   _storedName() {
@@ -49,14 +52,22 @@ export class Net {
 
   _rememberName(n) { try { localStorage.setItem('rl:name', n); } catch {} }
 
-  // профиль: токен сессии живёт в localStorage, имя подтягивается с сервера
-  _storedToken() { try { return localStorage.getItem('rl:token') || ''; } catch { return ''; } }
+  // профиль: токен сессии живёт в sessionStorage — свой на вкладку, вкладки не выбивают друг друга
+  _storedToken() {
+    try {
+      const t = sessionStorage.getItem('rl:token');
+      if (t) return t;
+      const old = localStorage.getItem('rl:token') || ''; // старый токен переезжает на вкладку
+      if (old) sessionStorage.setItem('rl:token', old);
+      return old;
+    } catch { return ''; }
+  }
 
   // токен храним всегда (даже без ?name=) — иначе анонимный бегун каждый раз новый профиль
   _rememberToken(t) {
     if (!t) return;
     this.token = t;
-    try { localStorage.setItem('rl:token', t); } catch {}
+    try { sessionStorage.setItem('rl:token', t); localStorage.removeItem('rl:token'); } catch {}
   }
 
   // история моих забегов — приходит сервером по запросу
@@ -66,7 +77,15 @@ export class Net {
     if (this.ws || typeof WebSocket === 'undefined' || !this.url) { this.status = 'off'; return; }
     this.status = 'connecting';
     try { this.ws = new WebSocket(this.url); } catch { this.status = 'off'; this.ws = null; return; }
+    // зависший «connecting» (фоновая вкладка, обрыв Wi-Fi) закрываем и пробуем снова
+    clearTimeout(this._connTimer);
+    this._connTimer = setTimeout(() => {
+      this._connTimer = null;
+      if (this.status === 'connecting' && this.ws) { const ws = this.ws; this.ws = null; try { ws.close(4003, 'timeout'); } catch {} }
+    }, 12000);
     this.ws.onopen = () => {
+      clearTimeout(this._connTimer); this._connTimer = null;
+      this._tries = 0;
       this.status = 'online';
       this.send({ t: 'join', ver: VERSION, name: this.name, route: this.route, seed: this.seed, token: this.token });
     };
@@ -74,16 +93,15 @@ export class Net {
     this.ws.onerror = () => { this.status = 'error'; };
     this.ws.onclose = (ev) => {
       this.status = 'off';
-      if (this._closed) return;
-      // нас подменила вторая вкладка с тем же профилем: берём новый токен и заходим заново
-      if (ev && ev.code === 4001) {
-        this.token = '';
-        try { localStorage.removeItem('rl:token'); } catch {}
-      }
+      clearTimeout(this._connTimer); this._connTimer = null;
       this.ws = null;
       this._clearOthers();
       this.online = 0;
       this.t0 = 0;
+      if (this._closed) return;
+      // нас подменила вторая вкладка с тем же профилем: берём новый токен и заходим сразу
+      if (ev && ev.code === 4001) { this.token = ''; this.connect(); return; }
+      this._scheduleReconnect();
     };
   }
 
@@ -97,6 +115,7 @@ export class Net {
     const ws = this.ws;
     this.ws = null;
     if (ws) { try { ws.close(4002, 'nick'); } catch {} }
+    clearTimeout(this._retry); this._retry = null;
     this.connect();
     return true;
   }
@@ -112,7 +131,17 @@ export class Net {
     this.online = 0;
     this.records = [];
     if (ws) { try { ws.close(4000, 'route'); } catch {} }
+    clearTimeout(this._retry); this._retry = null;
     this.connect();
+  }
+
+  // обрыв связи: переподключаемся с нарастающей задержкой 1 → 2 → 5 → 10 с
+  _scheduleReconnect() {
+    if (this._closed || this._retry || typeof setTimeout === 'undefined') return;
+    const waits = [1000, 2000, 5000, 10000];
+    const wait = waits[Math.min(this._tries, waits.length - 1)];
+    this._tries++;
+    this._retry = setTimeout(() => { this._retry = null; this.connect(); }, wait);
   }
 
   send(msg) { if (this.ws && this.ws.readyState === 1) { try { this.ws.send(encode(msg)); } catch {} } }
@@ -223,6 +252,8 @@ export class Net {
   close() {
     this._closed = true;
     clearTimeout(this._fullRetry); this._fullRetry = null;
+    clearTimeout(this._retry); this._retry = null;
+    clearTimeout(this._connTimer); this._connTimer = null;
     if (this.ws) { try { this.ws.close(); } catch {} }
     this.ws = null; this._clearOthers(); this.status = 'off';
   }

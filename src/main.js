@@ -5,15 +5,20 @@ import { Input } from './input.js';
 import { createAudio } from './audio.js';
 import { setSeed, mapSeed, getSeed } from './world.js';
 import { Net, wsUrl } from './net.js';
-import { Session, fmt } from './session.js';
+import { Session, fmt, MEDAL_NAMES } from './session.js';
+import { daySeed } from './protocol.js';
+import { loadOpts, saveOpts, optsFromUrl, OPTS_DEFAULT } from './opts.js';
 
 // ---------------- рендер ----------------
 
 const app = document.getElementById('app');
+
+// настройки игрока: localStorage + ?sens/&fov/&shadows
+const opts = { ...loadOpts(), ...optsFromUrl(location.search) };
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = opts.shadows !== false;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 app.appendChild(renderer.domElement);
 
@@ -21,7 +26,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x8fb4d9);
 scene.fog = new THREE.Fog(0x8fb4d9, 260, 1500);
 
-const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2400);
+const camera = new THREE.PerspectiveCamera(opts.fov, window.innerWidth / window.innerHeight, 0.1, 2400);
 camera.rotation.order = 'YXZ';
 
 const hemi = new THREE.HemisphereLight(0xbfd6ff, 0x5c5f52, 0.95);
@@ -30,7 +35,7 @@ const sun = new THREE.DirectionalLight(0xfff2df, 1.15);
 sun.position.set(400, 700, 250);
 scene.add(sun);
 // тени в ограниченном радиусе вокруг игрока — дешёво и видно только рядом
-sun.castShadow = true;
+sun.castShadow = opts.shadows !== false;
 sun.shadow.mapSize.set(1024, 1024);
 sun.shadow.camera.near = 1;
 sun.shadow.camera.far = 420;
@@ -44,12 +49,12 @@ scene.add(sun.target);
 
 // ---------------- мир и игрок ----------------
 
-// ?seed=123 — воспроизводимая карта; по умолчанию общий город (12345),
-// ?seed=random — случайный. Комната онлайна строится по этому же сиду.
+// «забег дня»: по умолчанию сид = день по МСК, все свои бегут один город в сутки.
+// ?seed=123 — конкретная комната, ?seed=random — случайная.
 const seedParam = new URLSearchParams(location.search).get('seed');
 if (seedParam === 'random') setSeed((Date.now() % 1000000) | 1);
-else if (seedParam !== null && seedParam !== '') setSeed(parseInt(seedParam, 10) || 12345);
-else setSeed(12345);
+else if (seedParam !== null && seedParam !== '') setSeed(parseInt(seedParam, 10) || daySeed());
+else setSeed(daySeed());
 const world = new World().build();
 world.group.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
 const urlRoute = new URLSearchParams(location.search).get('route') === 'roofs' ? 'roofs' : null;
@@ -96,7 +101,7 @@ const STATE_NAMES = {
 
 overlay.addEventListener('click', (e) => {
   // клик по нику и кнопкам не захватывает мышь
-  if (e.target && e.target.closest && e.target.closest('input, button')) return;
+  if (e.target && e.target.closest && e.target.closest('input, button, details, summary, label, a')) return;
   audio.unlock();
   const r = input.requestLock(renderer.domElement);
   if (r && r.catch) r.catch(() => {}); // Chrome может отклонить повторный запрос
@@ -252,6 +257,45 @@ function updateMyRuns() {
   const best = h.reduce((m, r) => Math.min(m, r.ms), Infinity);
   myRuns.textContent = `Мои забеги: ${h.length} · лучшее ${fmt(best / 1000)}`;
 }
+// ---- настройки: слайдеры пишут в opts и сохраняются ----
+const optSens = document.getElementById('optSens');
+const optFov = document.getElementById('optFov');
+const optVol = document.getElementById('optVol');
+const optShadows = document.getElementById('optShadows');
+const optReset = document.getElementById('optReset');
+if (optSens) optSens.value = String(opts.sens);
+if (optFov) optFov.value = String(Math.round(opts.fov));
+if (optVol) optVol.value = String(opts.vol);
+if (optShadows) optShadows.checked = opts.shadows !== false;
+function applyOpts() {
+  saveOpts(opts);
+  renderer.shadowMap.enabled = opts.shadows !== false;
+  sun.castShadow = opts.shadows !== false;
+  world.group.traverse((o) => { if (o.isMesh) o.material.needsUpdate = true; });
+  if (audio.setVolume) audio.setVolume(opts.vol);
+  audio.mute(!opts.sound);
+  muted = !opts.sound;
+  muteEl.classList.toggle('hidden', !muted);
+}
+const bindOpt = (el, key, toNum) => el && el.addEventListener('input', () => {
+  const v = el.type === 'checkbox' ? el.checked : toNum(el.value);
+  opts[key] = v;
+  applyOpts();
+});
+bindOpt(optSens, 'sens', parseFloat);
+bindOpt(optFov, 'fov', (v) => parseFloat(v));
+bindOpt(optVol, 'vol', parseFloat);
+bindOpt(optShadows, 'shadows', Boolean);
+if (optReset) optReset.addEventListener('click', () => {
+  Object.assign(opts, OPTS_DEFAULT);
+  if (optSens) optSens.value = String(opts.sens);
+  if (optFov) optFov.value = String(opts.fov);
+  if (optVol) optVol.value = String(opts.vol);
+  if (optShadows) optShadows.checked = opts.shadows;
+  applyOpts();
+});
+if (optVol && audio.setVolume) audio.setVolume(opts.vol);
+
 // «Рекорды» открывают таблицу именно нашей комнаты
 function updateRecLink() {
   const rl = document.getElementById('recLink');
@@ -277,12 +321,13 @@ if (copyLink) {
 
 function renderFinish() {
   if (!lastFinish) return;
-  const { time, b, record, sp, tl, placement } = lastFinish;
+  const { time, b, record, sp, tl, placement, medal } = lastFinish;
   const place = placement > 0 ? `Место в таблице: ${placement}` : '';
+  const med = MEDAL_NAMES[medal] || 'Медали нет — быстрее лучшего';
   finishTitle.textContent = record ? 'Новый рекорд!' : 'Финиш';
   const table = tl.map((e, i) => `  ${i + 1}. ${fmt(e.t)} · seed ${e.seed}`).join('\n');
   finishBody.textContent =
-    `Время: ${fmt(time)}\nЛучшее: ${fmt(b)}${place ? `\n${place}` : ''}\n` +
+    `Время: ${fmt(time)}\nЛучшее: ${fmt(b)}\n${med}${place ? `\n${place}` : ''}\n` +
     sp.map((s, i) => `  ${i + 1}. ${fmt(s)}`).join('\n') +
     (table ? `\nТоп-${tl.length} по маршруту:\n${table}` : '');
   updateRecLink();
@@ -293,16 +338,20 @@ function renderFinish() {
 }
 
 // DOM-реакция на события забега (вся логика — в Session)
-session.onSplit = ({ prev, total, index, last }) => {
-  splitEl.textContent = `Сплит ${prev.toFixed(1)} с · всего ${total.toFixed(1)} с`;
+session.onSplit = ({ prev, total, delta, index, last }) => {
+  if (!muted) audio.play('cp', 0.5); // чекпоинт звенит
+  // E3: дельта к лучшему забегу маршрута — зелёная, если быстрее
+  const dl = delta == null ? '' : `  ${delta <= 0 ? '−' : '+'}${Math.abs(delta).toFixed(2)} с`;
+  splitEl.textContent = `Сплит ${prev.toFixed(1)} с · всего ${total.toFixed(1)} с${dl}`;
+  splitEl.style.color = delta == null ? '' : (delta <= 0 ? '#8affc1' : '#ff7b7b');
   splitEl.classList.remove('hidden');
   if (last) cpHintEl.textContent = 'Финиш!';
 };
 let recSig = ''; // подпись онлайн-топа
 let histSig = '';
 let lastFinish = null; // данные последнего забега — карточку перерисовываем и при новых рекордах
-session.onFinish = ({ time, best: b, record, splits: sp, top: tl, placement }) => {
-  lastFinish = { time, b, record, sp, tl, placement };
+session.onFinish = ({ time, best: b, record, splits: sp, top: tl, placement, medal }) => {
+  lastFinish = { time, b, record, sp, tl, placement, medal };
   renderFinish();
   if (net.status === 'online') net.finishRun(world.cpIndex);
   finishEl.classList.remove('hidden');
@@ -311,6 +360,7 @@ session.onFinish = ({ time, best: b, record, splits: sp, top: tl, placement }) =
   // финиш: снимаем захват мыши — карточку с временем и таблицей видно,
   // клик продолжает забег, R начинает заново
   if (document.exitPointerLock) document.exitPointerLock();
+  if (!muted) audio.play('finish', 0.6);
 };
 function hideRunUI() {
   splitEl.classList.add('hidden');
@@ -337,7 +387,6 @@ session.passCheckpoints = () => {
   return hit;
 };
 
-let zipSqueal = 0;
 let fov = 75;
 
 // ?debug=1 — отладочный хук приёмки (создаётся один раз, а не каждый кадр)
@@ -362,8 +411,8 @@ function loop(now) {
   // обзор мышью
   if (input.locked) {
     const m = input.takeMouse();
-    player.yaw -= m.x * 0.0022;
-    player.pitch = THREE.MathUtils.clamp(player.pitch - m.y * 0.0022, -1.55, 1.55);
+    player.yaw -= m.x * opts.sens;
+    player.pitch = THREE.MathUtils.clamp(player.pitch - m.y * opts.sens, -1.55, 1.55);
   }
 
   // пауза: если захват мыши потерян (Esc,Alt-Tab), игра не двигается
@@ -399,11 +448,8 @@ function loop(now) {
 
   // ветер по высоте и скорости; скрип зиплайна
   const alt = Math.min(1, player.pos.y / 120) * 0.7 + Math.min(1, player._horizLen() / 18) * 0.3;
-  audio.setWind(muted ? 0 : alt);
-  if (player.state === 'zip' && !muted) {
-    zipSqueal -= dt;
-    if (zipSqueal <= 0) { zipSqueal = 1.6; audio.play('zip', 0.25); }
-  } else zipSqueal = 0;
+  audio.setWind(muted || paused ? 0 : alt);
+  audio.zipLoop(player.state === 'zip' && !muted && !paused); // непрерывный шум вместо писка
 
   // камера
   // кувырок: камера переворачивается вокруг оси взгляда
@@ -424,7 +470,7 @@ function loop(now) {
   camera.rotation.z = tilt + (player.sliding ? 0.05 : 0);   // кувырок вперёд, не вбок
 
   const speed = player.vel.length();
-  const targetFov = 75 + Math.min(14, speed * 1.1) + (player.sprinting ? 3 : 0);
+  const targetFov = opts.fov + Math.min(14, speed * 1.1) + (player.sprinting ? 3 : 0);
   fov += (targetFov - fov) * Math.min(1, 6 * dt);
   if (Math.abs(camera.fov - fov) > 0.05) {
     camera.fov = fov;
@@ -443,8 +489,9 @@ function loop(now) {
   }
 
   // HUD
-  stateEl.textContent = paused ? 'Пауза — кликни, чтобы продолжить'
-    : (player.sliding ? 'ПОДКАТ' : (STATE_NAMES[player.state] || player.state));
+  stateEl.textContent = session.finished ? 'Финиш — R заново, Enter ещё раз'
+    : (paused ? 'Пауза — кликни, чтобы продолжить'
+      : (player.sliding ? 'ПОДКАТ' : (STATE_NAMES[player.state] || player.state)));
   const spd = Math.max(player.vel.length(), player.state === 'wall' && player.wall ? player.wall.s : 0);
   speedEl.textContent = `${Math.round(spd * 3.6)} км/ч`;
   energyFill.style.width = `${Math.round((player.energy / 3.5) * 100)}%`;

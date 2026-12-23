@@ -18,6 +18,13 @@
     #overlay .sub { color: #9fb2c8; }
     #overlay .keys { font-size: 13px; color: #c3d0dd; line-height: 1.7; columns: 2; column-gap: 40px; max-width: 640px; }
     #overlay .keys b { color: #ffd27f; }
+    #overlay .goal { margin: 6px 0 10px; font-size: 14px; color: #e7eef6; max-width: 660px; }
+    #overlay .goal b { color: #ffd27f; }
+    #overlay .keysBox { max-width: 660px; text-align: left; margin: 6px 0; }
+    #overlay .keysBox summary { cursor: pointer; color: #ff8a7a; font-size: 13px; }
+    #overlay #optsBox { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: center; }
+    #overlay #optsBox label { font-size: 12.5px; color: #c3d0dd; display: flex; gap: 6px; align-items: center; }
+    #overlay #optsBox input[type=range] { width: 120px; }
     #overlay .start { margin-top: 8px; padding: 10px 26px; border: 1px solid #ff5340; color: #ff8a7a; border-radius: 6px; }
     #overlay .mp { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; font-size: 13px; color: #9fb2c8; }
     #overlay .mp input { background: #10161d; border: 1px solid #2b3a4a; color: #e8eef5; border-radius: 5px; padding: 5px 8px; width: 120px; }
@@ -111,6 +118,9 @@
   <div id="overlay">
     <h1>REDLINE</h1>
     <div class="sub">Паркур по городу 2×2 км — стены, уступы, зиплайны, небоскрёбы</div>
+    <div class="goal">Цель: пройти чекпоинты маршрута быстрее лучшего времени — <b>1</b> курс, <b>2</b> крыши</div>
+    <details id="keysBox" class="keysBox">
+    <summary>Управление</summary>
     <div class="keys">
       <div><b>WASD</b> — движение</div>
       <div><b>Shift</b> — ускорение (бег)</div>
@@ -128,6 +138,7 @@
       <div><b>R</b> — респавн на курс · <b>1</b>/<b>2</b> — маршрут: курс / крыши</div>
       <div><b>T</b> — случайная точка города (побегать по крышам)</div>
     </div>
+    </details>
     <div class="mp">
       <label>Ник <input id="nickInput" maxlength="16" placeholder="бегун" autocomplete="off"></label>
       <span id="roomInfo">Комната: курс · сид 12345</span>
@@ -135,6 +146,14 @@
       <a id="recLink" href="records.html">Рекорды</a>
       <span id="myRuns"></span>
     </div>
+    <details id="optsBox" class="keysBox">
+      <summary>Настройки</summary>
+      <label>Чувствительность мыши <input id="optSens" type="range" min="0.0005" max="0.006" step="0.0001"></label>
+      <label>Поле зрения <input id="optFov" type="range" min="60" max="100" step="1"></label>
+      <label>Громкость <input id="optVol" type="range" min="0" max="1" step="0.05"></label>
+      <label><input id="optShadows" type="checkbox" checked> тени</label>
+      <button id="optReset" type="button">Сбросить</button>
+    </details>
     <div class="start">Кликните, чтобы играть</div>
     <div class="devNote">Управление: клавиатура + мышь (тач и геймпад не поддерживаются)</div>
   </div>

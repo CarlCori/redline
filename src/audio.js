@@ -4,6 +4,7 @@
 export function createAudio() {
   let ctx = null, master = null, noise = null;
   let noiseSrc = null, windGain = null, windFilter = null;
+  let zipSrc = null, zipGain = null;
 
   function ensure() {
     if (ctx) return ctx;
@@ -74,6 +75,8 @@ export function createAudio() {
       case 'vault':   burst(t, 0.18, 420, 1.0, 0.13 * v); break;
       case 'zip':     { const f = burst(t, 0.9, 300, 1.4, 0.16 * v); f.frequency.exponentialRampToValueAtTime(2200, t + 0.9); break; }
       case 'climb':   burst(t, 0.07, 700, 2.0, 0.09 * v); break;
+      case 'cp':      tone(t, 0.12, 880, 1320, 0.12 * v, 'sine'); tone(t + 0.09, 0.14, 1320, 1760, 0.1 * v, 'sine'); break;
+      case 'finish':  [523, 659, 784, 1047].forEach((f, i) => tone(t + i * 0.11, 0.22, f, f, 0.13 * v, 'triangle')); break;
       case 'fall':    tone(t, 0.5, 320, 60, 0.16 * v, 'sawtooth'); break;
       default: break;
     }
@@ -101,8 +104,30 @@ export function createAudio() {
     windFilter.frequency.setTargetAtTime(300 + level * 900, t, 0.4);
   }
 
+  // непрерывный шум зиплайна: громкость 0 или 0.06, вместо писка раз в 1.6 с
+  function zipLoop(on) {
+    if (mutedFlag) { if (zipGain && ctx) zipGain.gain.value = 0; return; }
+    ensure();
+    if (!ctx || !zipSrc) {
+      zipSrc = ctx.createBufferSource();
+      zipSrc.buffer = noise;
+      zipSrc.loop = true;
+      const filt = ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.value = 1400;
+      filt.Q.value = 1.6;
+      zipGain = ctx.createGain();
+      zipGain.gain.value = 0;
+      zipSrc.connect(filt).connect(zipGain).connect(master);
+      zipSrc.start();
+    }
+    zipGain.gain.setTargetAtTime(on ? 0.06 : 0, ctx.currentTime, 0.15);
+  }
+
   return {
     setWind,
+    zipLoop,
+    setVolume(v) { if (ctx && master) master.gain.value = Math.max(0, Math.min(1, v)); },
     mute(m) { mutedFlag = !!m; },
     play,
     resume() { const c = ensure(); if (c && c.state === 'suspended') c.resume(); },
