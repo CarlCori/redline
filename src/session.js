@@ -6,13 +6,14 @@ export const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(
 export const TOP_N = 5;
 
 export class Session {
-  constructor({ world, player, best = {}, top = {}, save = null, saveTop = null }) {
+  constructor({ world, player, best = {}, top = {}, save = null, saveTop = null, clock = null }) {
     this.world = world;
     this.player = player;
     this.best = best;
     this.top = top || {}; // { маршрут: [{ t, seed }] } — таблица лучших
     this.save = save; // (best) => void — сохранение рекордов
     this.saveTop = saveTop;
+    this.clock = clock || (() => performance.now()); // в тестах — виртуальные часы
     this.placement = 0; // место в таблице (1 = лучшее)
     this.runT = 0;
     this.runOn = false;
@@ -39,6 +40,8 @@ export class Session {
 
   setRoute(name) {
     this.world.setRoute(name);
+    this.route = name;
+    if (this.onRoute) this.onRoute(name);
     this.teleportStart();
     // точка старта маршрута становится «пятачком»: время пойдёт, когда отойдём
     const c = this.world.checkpoints[0];
@@ -57,18 +60,20 @@ export class Session {
     return true;
   }
 
-  start() {
-    this.runOn = true; this.runT = 0; this.splits = []; this.finished = false;
+  start(now) {
+    this.runOn = true; this.runT = 0; this.runStart = now == null ? this.clock() : now; this.splits = []; this.finished = false;
     this.splitT = 0; this.lastSplit = 0; this.record = false;
   }
 
   // сброс без старта: время пойдёт, когда уйдём со стартовой точки
   reset() {
-    this.runOn = false; this.runT = 0; this.splits = []; this.finished = false;
+    this.runOn = false; this.runT = 0; this.runStart = 0; this.splits = []; this.finished = false;
     this.splitT = 0; this.lastSplit = 0; this.record = false;
   }
 
-  update(dt, { paused = false } = {}) {
+  // now — стенные часы (performance.now): таймер забега не отстаёт на слабом железе,
+  // dt же клампится и годится только физике
+  update(dt, { paused = false, now = null } = {}) {
     // респавн: прогресс курса и таймер сбрасываются
     if (this.player.respawnCount !== this.seenRespawns) {
       this.seenRespawns = this.player.respawnCount;
@@ -76,13 +81,14 @@ export class Session {
       if (this.onCourseReset) this.onCourseReset();
       this.reset();
     }
+    this.nowMs = now == null ? this.clock() : now;
     if (paused) return; // на паузе время замирает
     if (!this.runOn && !this.finished) {
       const s = this.world.courseSpawn;
       const d = Math.hypot(this.player.pos.x - s.x, this.player.pos.z - s.z);
-      if (d > 4) this.start(); // старт забега — уход со стартовой точки
+      if (d > 4) this.start(this.nowMs); // старт забега — уход со стартовой точки
     }
-    if (this.runOn) this.runT += dt;
+    if (this.runOn) this.runT = (this.nowMs - this.runStart) / 1000;
     if (this.splitT > 0) this.splitT = Math.max(0, this.splitT - dt);
     this.passCheckpoints();
   }

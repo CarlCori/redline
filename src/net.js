@@ -20,7 +20,7 @@ export function wsUrl(loc) {
 export function wsUrlLocal() { return 'ws://127.0.0.1:8790'; }
 
 export class Net {
-  constructor({ scene, route = 'city', seed = 0, name = null, url = null, persist = true }) {
+  constructor({ scene, route = 'course', seed = 0, name = null, url = null, persist = true }) {
     this.scene = scene;
     this.route = String(route);
     this.seed = seed | 0;
@@ -74,11 +74,40 @@ export class Net {
     this.ws.onerror = () => { this.status = 'error'; };
     this.ws.onclose = () => {
       this.status = 'off';
+      if (this._closed) return;
       this.ws = null;
       this._clearOthers();
       this.online = 0;
       this.t0 = 0;
     };
+  }
+
+  // ник меняется на лету: сохраняем локально и переподключаемся — сервер пришлёт профиль
+  setName(name) {
+    const n = cleanName(name);
+    if (!n || n === this.name) return false;
+    this.name = n;
+    this.persist = true;
+    this._rememberName(n);
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) { try { ws.close(4002, 'nick'); } catch {} }
+    this.connect();
+    return true;
+  }
+
+  // смена маршрута = другая комната: переподключаемся, чужих стираем
+  setRoute(route) {
+    const r = String(route);
+    if (!r || r === this.route) return;
+    this.route = r;
+    const ws = this.ws;
+    this.ws = null;
+    this._clearOthers();
+    this.online = 0;
+    this.records = [];
+    if (ws) { try { ws.close(4000, 'route'); } catch {} }
+    this.connect();
   }
 
   send(msg) { if (this.ws && this.ws.readyState === 1) { try { this.ws.send(encode(msg)); } catch {} } }
@@ -114,7 +143,12 @@ export class Net {
     else if (m.t === 'history') { this.history = m.list || []; }
     else if (m.t === 'records') { this.records = sortRecords(m.list || []); }
     else if (m.t === 'pong') { this.rt = Math.max(0, Date.now() - (m.c || Date.now())); }
-    else if (m.t === 'full') { this.status = 'full'; }
+    else if (m.t === 'full') {
+      // комната полна: пробуем снова через 5 с — вдруг кто-то выйдет
+      this.status = 'full';
+      clearTimeout(this._fullRetry);
+      this._fullRetry = setTimeout(() => { this._fullRetry = null; this.connect(); }, 5000);
+    }
   }
 
   _addOther(p) {
@@ -181,5 +215,10 @@ export class Net {
     this.send({ t: 'state', x: p.x, y: p.y, z: p.z, yaw: player.yaw ?? 0, spd: Math.hypot(v.x, v.z), air: player.airborne || player.state === 'air', st: player.state || 'ground' });
   }
 
-  close() { if (this.ws) { try { this.ws.close(); } catch {} } this.ws = null; this._clearOthers(); this.status = 'off'; }
+  close() {
+    this._closed = true;
+    clearTimeout(this._fullRetry); this._fullRetry = null;
+    if (this.ws) { try { this.ws.close(); } catch {} }
+    this.ws = null; this._clearOthers(); this.status = 'off';
+  }
 }

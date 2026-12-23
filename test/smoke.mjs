@@ -340,9 +340,17 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
   let ok = true, why = '';
   for (let i = 0; i < world.checkpoints.length; i++) {
     const cp = world.checkpoints[world.cpIndex];
-    if (!world.passCheckpoint({ x: cp.x, y: cp.y + 1.2, z: cp.z })) { ok = false; why = `чекпоинт ${i + 1}`; break; }
+    // точка старта проходит молча (не сплит) — остальные должны засчитаться
+    const counted = world.passCheckpoint({ x: cp.x, y: cp.y + 1.2, z: cp.z });
+    if (counted !== !cp.start) { ok = false; why = `чекпоинт ${i + 1}`; break; }
   }
   check('чекпоинты проходятся по порядку', ok && world.cpIndex === world.checkpoints.length, why || `${world.cpIndex}`);
+  check('точка старта не засчитывается в сплиты', (() => {
+    world.resetCourse();
+    const c0 = world.checkpoints[0];
+    const counted = world.passCheckpoint({ x: c0.x, y: c0.y + 1.2, z: c0.z });
+    return c0.start === true && counted === false && world.cpIndex === 1;
+  })(), '');
   // мимо чекпоинта — не считается
   world.resetCourse();
   const far = world.checkpoints[0];
@@ -546,7 +554,9 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
     state: 'ground', grounded: true, respawnCount: 0,
   };
   const saved = [];
-  const s = new Session({ world: w, player, best: {}, save: (b) => saved.push(JSON.parse(JSON.stringify(b))) });
+  let vnow = 0; // виртуальные часы: таймер идёт по ним, а не по performance.now()
+  const upd = (sess, dt = 1 / 60, opts = {}) => { vnow += dt * 1000; sess.update(dt, { ...opts, now: vnow }); };
+  const s = new Session({ world: w, player, best: {}, clock: () => vnow, save: (b) => saved.push(JSON.parse(JSON.stringify(b))) });
 
   // клавиши маршрута: edge-trigger consume (баг «1/2 не работают» — именно здесь)
   const pressed = new Set(['Digit2']);
@@ -565,22 +575,44 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
   player.pos.x = w.courseSpawn.x; player.pos.z = w.courseSpawn.z;
   check('таймер не идёт на оверлее', (() => { for (let i = 0; i < 300; i++) s.update(1/60, { paused: true }); return s.runT === 0 && !s.runOn; })());
   player.pos.x += 10;
-  for (let i = 0; i < 60; i++) s.update(1 / 60, {});
+  for (let i = 0; i < 60; i++) upd(s, 1/60);
   check('таймер стартует при уходе со старта', s.runOn && Math.abs(s.runT - 1) < 0.05, `runT ${s.runT.toFixed(2)}`);
   const beforePause = s.runT;
-  for (let i = 0; i < 120; i++) s.update(1 / 60, { paused: true });
+  for (let i = 0; i < 120; i++) upd(s, 1/60, { paused: true });
   check('таймер замирает на паузе', Math.abs(s.runT - beforePause) < 1e-9, `runT ${s.runT.toFixed(2)}`);
 
   // респавн (R): таймер обнуляется и снова ждёт ухода со старта
   player.respawnCount++;
   player.pos.x = w.courseSpawn.x; player.pos.z = w.courseSpawn.z;
-  s.update(1 / 60, {});
+  upd(s, 1/60);
   check('после респавна таймер обнулён', s.runT === 0 && !s.runOn, `runT ${s.runT}`);
-  for (let i = 0; i < 120; i++) s.update(1 / 60, {});
+  for (let i = 0; i < 120; i++) upd(s, 1/60);
   check('таймер ждёт ухода со старта после R', s.runT === 0 && !s.runOn, `runT ${s.runT.toFixed(2)}`);
   player.pos.x += 30;
-  for (let i = 0; i < 60; i++) s.update(1 / 60, {});
+  for (let i = 0; i < 60; i++) upd(s, 1/60);
   check('после ухода со старта время идёт', s.runOn && s.runT > 0.9, `runT ${s.runT.toFixed(2)}`);
+
+  // C.5: таймер идёт по стенным часам — 12 тиков по 1/12 с дают реальную секунду
+  {
+    let wall = 0;
+    const realNow = performance.now;
+    performance.now = () => (wall += 1000 / 12);
+    const rt = new Session({ world: w, player, best: {} });
+    player.pos.x = w.courseSpawn.x; player.pos.z = w.courseSpawn.z; player.pos.y = 0;
+    rt.update(1 / 12, {});
+    player.pos.x += 20; // ушли со старта
+    for (let i = 0; i < 13; i++) rt.update(1 / 12, {}); // 12 тиков после ухода со старта
+    performance.now = realNow;
+    check('таймер идёт по стенным часам, а не по dt', rt.runOn && rt.runT >= 0.95 && rt.runT <= 1.1, `runT ${rt.runT.toFixed(2)}`);
+  }
+
+  // C.7: телепорт на старт — прогресс пуст, сплитов нет
+  w.resetCourse();
+  s.reset();
+  player.pos.set(w.checkpoints[0].x, w.checkpoints[0].y, w.checkpoints[0].z);
+  upd(s, 1 / 60);
+  check('после телепорта на старт забега прогресс пуст', w.cpIndex <= 1 && s.splits.length === 0 && !s.runOn && !s.finished,
+    `cp ${w.cpIndex}, splits ${s.splits.length}, runOn ${s.runOn}`);
 
   // чекпоинты: проходим весь курс, финиш и рекорд (свежий забег — старт с нуля)
   w.resetCourse();
@@ -589,24 +621,24 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
   for (let i = 0; i < 40 && w.cpIndex < w.checkpoints.length; i++) {
     const cp = w.checkpoints[w.cpIndex];
     player.pos.x = cp.x; player.pos.z = cp.z; player.pos.y = cp.y + 1.2;
-    s.update(1 / 60, {});
+    upd(s, 1/60);
   }
   check('все чекпоинты курса пройдены', w.cpIndex === 9, `${w.cpIndex}`);
   check('финиш зафиксирован', s.finished && !s.runOn, `finished ${s.finished}`);
   check('рекорд записан в хранилище', saved.length === 1 && saved[0].course > 0, JSON.stringify(saved[0] || {}));
-  check('9 сплитов', s.splits.length === 9, `${s.splits.length}`);
+  check('сплитов на один меньше чекпоинтов', s.splits.length === w.checkpoints.length - 1, `${s.splits.length} из ${w.checkpoints.length}`);
   check('формат времени', fmt(6.32) === '0:06.3' && fmt(75.4) === '1:15.4', `${fmt(6.32)} / ${fmt(75.4)}`);
 
   // таблица лидеров: 7 забега → топ-5, сортировка, место
-  const s2 = new Session({ world: w, player, best: {}, top: {}, saveTop: null });
+  const s2 = new Session({ world: w, player, best: {}, top: {}, saveTop: null, clock: () => vnow });
   s2.best = {};
   for (const t of [10, 8, 12, 7, 9, 11, 6]) {
-    w.resetCourse(); s2.reset(); s2.start(); s2.runT = t;
+    w.resetCourse(); s2.reset(); s2.start(); s2.runStart = vnow - t * 1000; // время забега задаём часами
     for (let i = 0; i < 9; i++) {
       const cp = w.checkpoints[w.cpIndex];
       if (!cp) break;
       player.pos.x = cp.x; player.pos.z = cp.z; player.pos.y = cp.y + 1.2;
-      s2.update(1 / 60, {});
+      upd(s2, 1/60);
     }
   }
   const tl = s2.top.course || [];
@@ -616,6 +648,24 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
   check('в записях есть seed для повторения', tl.every((e) => typeof e.seed === 'number' && e.seed > 0), JSON.stringify(tl[0] || {}));
 }
 
+
+// C.6) крыши маршрута достижимы: труба до верха, зип или переход с соседней крыши
+{
+  const bad = [];
+  for (const sd of [12345, 7, 4242, 99, 1]) {
+    setSeed(sd);
+    const w = new World().build();
+    w.setRoute('roofs');
+    const roofs = w.checkpoints.slice(1, -1); // без старта и финиша на площади
+    if (roofs.length < 4) { bad.push(`${sd}: крыш ${roofs.length}`); continue; }
+    const reach = w._roofReach();
+    for (const cp of roofs) {
+      const r = reach.find((q) => Math.abs(q.cx - cp.x) < 0.6 && Math.abs(q.cz - cp.z) < 0.6);
+      if (!r || !r.ok) bad.push(`${sd}: крыша ${cp.y.toFixed(0)} недостижима`);
+    }
+  }
+  check('крыши маршрута достижимы на 5 сидах', bad.length === 0, bad.slice(0, 3).join('; ') || '6 крыш на каждый сид');
+}
 
 // 33) глубокое проникновение откатывается: игрок не остаётся внутри здания (P3 #9)
 {
@@ -727,8 +777,11 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
   const P = await import('../src/protocol.js');
   check('имя чистится', P.cleanName('Иван <b>') === 'Иван b' && P.cleanName('') === 'бегун', P.cleanName('Иван <b>'));
   check('комната по маршруту и сиду', P.roomKey('roofs', 12345) === 'roofs:12345');
-  check('телепорт и читерская скорость отсеиваются',
-    !P.saneState({ x: 1, y: 2, z: 3, spd: 40 }) && !P.saneState({ x: NaN, y: 0, z: 0 }) && P.saneState({ x: 1, y: 2, z: 3, spd: 5 }), '');
+  check('мусорные координаты отсеиваются, телепорт — нет',
+    !P.saneState({ x: NaN, y: 0, z: 0 }) && !P.saneState({ x: 9999, y: 0, z: 0 }) && !P.saneState({ x: 1, y: -9, z: 0 })
+    && P.saneState({ x: 1, y: 2, z: 3, spd: 40 }), '');
+  check('скорость зипа клампится, а не отбрасывается',
+    P.clampSpeed(67) === 67 && P.clampSpeed(500) === 80 && P.clampSpeed('abc') === 0 && P.CPS_NEED.course === 9 && P.CPS_NEED.roofs === 8, '');
   check('короткий забег не засчитывается', !P.saneRun(1000) && P.saneRun(30000), '');
   check('рекорды сортируются по времени',
     P.sortRecords([{ ms: 90, cps: 5 }, { ms: 60, cps: 5 }, { ms: 60, cps: 9 }])[0].ms === 60, '');
@@ -773,7 +826,7 @@ async function runOnlineE2E(createServer, startRelay) {
   await new Promise((r) => http.listen(0, '127.0.0.1', r));
   const url = `ws://127.0.0.1:${http.address().port}`;
 
-  const mk = (name, x) => new N.Net({ scene: new T.Scene(), route: 'city', seed: 7, name, url });
+  const mk = (name, x) => new N.Net({ scene: new T.Scene(), route: 'course', seed: 7, name, url });
   const a = mk('Аня', 0), b = mk('Боря', 0);
   a.connect(); b.connect();
 
@@ -808,7 +861,7 @@ async function runOnlineE2E(createServer, startRelay) {
   check('история забега приходит игроку', a.history.length === 1 && a.history[0].ms >= 40, `${a.history.length}`);
 
   // профиль по токену: тот же токен — тот же id, новое соединение
-  const c = new N.Net({ scene: new T.Scene(), route: 'city', seed: 7, name: 'Аня', url, persist: false });
+  const c = new N.Net({ scene: new T.Scene(), route: 'course', seed: 7, name: 'Аня', url, persist: false });
   c.token = a.token; c.connect();
   for (let i = 0; i < 60 && !c.id; i++) await sleep(50);
   check('токен даёт тот же профиль', !!c.id && c.id === a.id, `${c.id || '—'} vs ${a.id}`);
@@ -820,12 +873,68 @@ async function runOnlineE2E(createServer, startRelay) {
     const res = { code: 0, body: '', writeHead(c) { this.code = c; }, setHeader() {}, end(b) { this.body = b; resolve(this); } };
     relay.api({ url, method: 'GET' }, res);
   });
-  const recApi = JSON.parse((await api('/redline/api/records?route=city&seed=7&limit=5')).body);
+  const recApi = JSON.parse((await api('/redline/api/records?route=course&seed=7&limit=5')).body);
   check('API рекордов отдаёт таблицу', recApi.list.length === 1 && recApi.list[0].name === 'Аня' && recApi.list[0].ms >= 40, JSON.stringify(recApi.list[0] || null));
   const health = JSON.parse((await api('/redline/api/health')).body);
   check('API здоровья отвечает', health.ok === true && health.ver === 1, JSON.stringify(health));
   check('неизвестный endpoint — 404', (await api('/redline/api/нет')).code === 404, '');
 
+  // ---- вторая комната: личное время, телепорт, зип, отсев финиша ----
+  const mk2 = (name) => new N.Net({ scene: new T.Scene(), route: 'course', seed: 99, name, url, persist: false });
+  const v = mk2('Вера'), g = mk2('Густав');
+  v.connect(); g.connect();
+  check('вторая комната: оба подключились', (await waitOnline(v)) && (await waitOnline(g)), `${v.status}/${g.status}`);
+  for (let i = 0; i < 40 && !(v.online === 2 && g.online === 2); i++) await sleep(50);
+
+  const pushV = (x, spd) => v.update(0.2, { pos: { x, y: 5, z: 3 }, vel: { x: spd, y: 0, z: 0 }, yaw: 0, state: 'ground' });
+  // C.2: телепорт (R, зип, смена маршрута) доходит до соседа
+  pushV(0, 0);
+  for (let i = 0; i < 20 && g.others.size === 0; i++) { pushV(0, 0); await sleep(50); }
+  pushV(9, 0); pushV(9.5, 0);
+  for (let i = 0; i < 30; i++) { pushV(9.5, 0); await sleep(50); }
+  const tp = [...g.others.values()][0];
+  check('телепорт соседа виден, а не отбрасывается', !!tp && Math.abs(tp.want.x - 9.5) < 0.6, tp ? `x ${tp.want.x}` : 'нет');
+
+  // C.3: скорость зипа (60 м/с) не выкидывает игрока из ростера
+  pushV(13, 60);
+  for (let i = 0; i < 30 && !(tp && tp.want.x > 12.5); i++) { pushV(13, 60); await sleep(50); }
+  check('зип не выкидывает из ростера', g.online === 2 && !!tp && tp.want.x > 12.5, `x ${tp ? tp.want.x : '—'}`);
+
+  // C.1: двое стартуют в разное время — время у каждого своё
+  const t0v = Date.now();
+  v.beginRun();
+  await sleep(300);
+  const t0g = Date.now();
+  g.beginRun();
+  await sleep(200);
+  const tfv = Date.now();
+  v.finishRun(9);
+  await sleep(120);
+  const tfg = Date.now();
+  g.finishRun(9);
+  for (let i = 0; i < 60 && !(v.history.length && g.history.length); i++) await sleep(50);
+  const mv = v.history[0] ? v.history[0].ms : -1;
+  const mg = g.history[0] ? g.history[0].ms : -1;
+  const ev = tfv - t0v, eg = tfg - t0g;
+  check('время забега у каждого своё (не общий таймер комнаты)',
+    mv > 0 && mg > 0 && Math.abs(mv - ev) < 150 && Math.abs(mg - eg) < 150 && Math.abs(mv - mg) > 100,
+    `Вера ${mv} мс (реально ${ev}), Густав ${mg} мс (реально ${eg})`);
+  const two = JSON.parse((await api('/redline/api/records?route=course&seed=99&limit=10')).body);
+  check('оба финиша записаны в базу', two.list.length === 2, JSON.stringify(two.list.map((x) => `${x.name}:${x.ms}`)));
+
+  // C.4: финиш с малым числом чекпоинтов не пишется
+  const z = mk2('Зина');
+  z.connect();
+  for (let i = 0; i < 60 && z.status !== 'online'; i++) await sleep(50);
+  z.beginRun();
+  await sleep(80);
+  z.finishRun(2); // чекпоинтов меньше, чем нужно
+  for (let i = 0; i < 60 && !z.history.length; i++) await sleep(50);
+  await sleep(200);
+  const three = JSON.parse((await api('/redline/api/records?route=course&seed=99&limit=10')).body);
+  check('финиш с недобором чекпоинтов не засчитывается', three.list.length === 2, JSON.stringify(three.list.map((x) => x.name)));
+
+  v.close(); g.close(); z.close();
   a.close();
   await relay.close();
 }

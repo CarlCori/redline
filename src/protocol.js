@@ -5,9 +5,11 @@ export const VERSION = 1;
 export const MAX_PLAYERS = 30;      // максимум бегунов в одной комнате
 export const SEND_HZ = 15;          // как часто клиент отдаёт своё состояние
 export const BROADCAST_HZ = 10;     // как часто сервер рассылает чужие состояния
-export const MAX_SPEED = 16;        // м/с — дальше считаем читерством
-export const MAX_JUMP = 4;          // м — прыжок положения между пакетами
+export const MAX_SPEED = 16;        // м/с — обычная беглая скорость
+export const MAX_ZIP_SPEED = 80;    // м/с — на зипах летим до 67, дальше не верим
 export const MIN_RUN_MS = 8000;     // забег короче — не засчитываем
+// сколько чекпоинтов пройдено у маршрута: финиш с меньшим числом не записываем
+export const CPS_NEED = { course: 9, roofs: 8 };
 
 const r2 = (v) => Math.round(v * 100) / 100;
 
@@ -30,12 +32,17 @@ export function decode(raw) {
   try { const m = JSON.parse(String(raw)); return (m && typeof m.t === 'string') ? m : null; } catch { return null; }
 }
 
-// проверка состояния от клиента: скорость, телепорт, координаты
+// проверка состояния от клиента. Скорость и телепорт не повод отбрасывать пакет:
+// респавн, клавиши 1/2 и зиплайн — легальные прыжки положения. Координаты — да.
 export function saneState(s) {
   if (!s || !Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(s.z)) return false;
   if (Math.abs(s.x) > 5000 || Math.abs(s.z) > 5000 || s.y < -5 || s.y > 400) return false;
-  if (Number.isFinite(s.spd) && s.spd > MAX_SPEED) return false;
   return true;
+}
+
+// скорость для отображения: зипы разгоняются, бег — нет
+export function clampSpeed(spd) {
+  return Number.isFinite(+spd) ? Math.min(Math.max(+spd, 0), MAX_ZIP_SPEED) : 0;
 }
 
 export function saneRun(ms) { return Number.isFinite(ms) && ms >= MIN_RUN_MS && ms < 3600000; }

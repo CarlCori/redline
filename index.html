@@ -19,6 +19,11 @@
     #overlay .keys { font-size: 13px; color: #c3d0dd; line-height: 1.7; columns: 2; column-gap: 40px; max-width: 640px; }
     #overlay .keys b { color: #ffd27f; }
     #overlay .start { margin-top: 8px; padding: 10px 26px; border: 1px solid #ff5340; color: #ff8a7a; border-radius: 6px; }
+    #overlay .mp { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; font-size: 13px; color: #9fb2c8; }
+    #overlay .mp input { background: #10161d; border: 1px solid #2b3a4a; color: #e8eef5; border-radius: 5px; padding: 5px 8px; width: 120px; }
+    #overlay .mp button { background: #16202b; border: 1px solid #2b3a4a; color: #cfe0f0; border-radius: 5px; padding: 6px 10px; cursor: pointer; }
+    #overlay .mp button:hover { border-color: #ff5340; color: #ffd7d0; }
+    #overlay .mp a { color: #ff8f7a; text-decoration: none; border-bottom: 1px dotted #ff8f7a; }
     .hidden { display: none !important; }
     #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; color: #e8eef5; }
     #crosshair {
@@ -122,6 +127,12 @@
       <div><b>E</b> — схватить / отпустить зиплайн (тросы между крышами, <b>M</b> — звук вкл/выкл)</div>
       <div><b>R</b> — респавн на курс · <b>1</b>/<b>2</b> — маршрут: курс / крыши</div>
       <div><b>T</b> — случайная точка города (побегать по крышам)</div>
+    </div>
+    <div class="mp">
+      <label>Ник <input id="nickInput" maxlength="16" placeholder="бегун" autocomplete="off"></label>
+      <span id="roomInfo">Комната: курс · сид 12345</span>
+      <button id="copyLink" type="button">Скопировать ссылку</button>
+      <a id="recLink" href="records.html">Рекорды</a>
     </div>
     <div class="start">Кликните, чтобы играть</div>
     <div class="devNote">Управление: клавиатура + мышь (тач и геймпад не поддерживаются)</div>

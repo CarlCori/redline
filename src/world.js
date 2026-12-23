@@ -600,17 +600,46 @@ export class World {
     return made;
   }
 
+  // крыша достижима: на неё ведёт труба/лестница до самого верха, либо приземляется
+  // зип, либо рядом есть уже достижимая крыша (переход с кровли на кровлю)
+  _roofReach() {
+    const roofs = this.colliders.filter(c => c.roof && c.top >= 7);
+    const pipes = this.colliders.filter(c => c.t === 'l');
+    const land = [];
+    for (const z of this.ziplines) {
+      if (z.aIn) land.push(z.aIn);
+      if (z.bIn) land.push(z.bIn);
+    }
+    const ok = roofs.map((c) => {
+      const cx = (c.minX + c.maxX) / 2, cz = (c.minZ + c.maxZ) / 2, hw = (c.maxX - c.minX) / 2, hd = (c.maxZ - c.minZ) / 2;
+      const pipe = pipes.some((q) => q.top >= c.top - 0.8 && Math.abs(q.x - cx) <= hw + 1.5 && Math.abs(q.z - cz) <= hd + 1.5);
+      const zip = land.some((q) => Math.abs(q.y - c.top) < 3 && q.x >= c.minX - 0.5 && q.x <= c.maxX + 0.5 && q.z >= c.minZ - 0.5 && q.z <= c.maxZ + 0.5);
+      return { c, cx, cz, hw, hd, ok: pipe || zip };
+    });
+    // переходы кровля→кровля: соседние крыши в 2.5 м считаются достижимыми
+    for (let round = 0; round < 6; round++) {
+      let moved = false;
+      for (const r of ok) {
+        if (r.ok) continue;
+        const near = ok.some((q) => q.ok && q !== r
+          && Math.abs(q.cx - r.cx) <= q.hw + r.hw + 2.5 && Math.abs(q.cz - r.cz) <= q.hd + r.hd + 2.5);
+        if (near) { r.ok = true; moved = true; }
+      }
+      if (!moved) break;
+    }
+    return ok;
+  }
+
   _buildRoutes() {
-    const near = this.colliders
-      // кровли без декора в центре: водонапорная башня не должна стоять на чекпоинте
-      .filter(c => c.roof && c.top >= 7
-        && this._clearLanding((c.minX + c.maxX) / 2, (c.minZ + c.maxZ) / 2, c.top))
-      .map(c => ({ c, d: Math.hypot((c.minX + c.maxX) / 2 - 190, (c.minZ + c.maxZ) / 2 - 200) }))
+    // маршрут: только достижимые кровли, без декора в центре (башня не на чекпоинте)
+    const near = this._roofReach()
+      .filter(r => r.ok && this._clearLanding(r.cx, r.cz, r.c.top))
+      .map(r => ({ c: r.c, d: Math.hypot(r.cx - 190, r.cz - 200) }))
       .sort((a, b) => a.d - b.d)
       .slice(0, 6);
-    const pts = [{ x: 190, z: 200, y: 0, r: 6, hint: 'Старт маршрута по крышам' }];
+    const pts = [{ x: 190, z: 200, y: 0, r: 6, hint: 'Старт маршрута по крышам', start: true }];
     for (const { c } of near) {
-      pts.push({ x: (c.minX + c.maxX) / 2, z: (c.minZ + c.maxZ) / 2, y: c.top, r: 5, hint: `Крыша ${c.top.toFixed(0)} м` });
+      pts.push({ x: (c.minX + c.maxX) / 2, z: (c.minZ + c.maxZ) / 2, y: c.top, r: 5, hint: `Крыша ${c.top.toFixed(0)} м — ищи трубу` });
     }
     pts.push({ x: 190, z: 200, y: 0, r: 6, hint: 'Финиш: вернись на площадь' });
     this.roofRoute = pts;
@@ -630,6 +659,7 @@ export class World {
     if (Math.hypot(pos.x - cp.x, pos.z - cp.z) < cp.r
       && Math.abs(pos.y - (cp.y + 1.2)) < 2.6) {
       this.cpIndex++;
+      if (cp.start) return false; // точка старта — не сплит и не финиш
       return true;
     }
     return false;
@@ -693,7 +723,7 @@ export class World {
     this.cpIndex = 0;
     this.route = 'course';
     this.checkpoints = [
-      { x: 150, z: 200, y: 0, r: 3.5, hint: 'Перепрыгни низкую стену (беги вперёд)' },
+      { x: 150, z: 200, y: 0, r: 3.5, hint: 'Перепрыгни низкую стену (беги вперёд)', start: true },
       { x: 161, z: 205, y: 0, r: 3.5, hint: 'Ящики: кувырок на жёстком приземлении' },
       { x: 172, z: 196, y: 0, r: 3.0, hint: 'Уступы: подбеги и нажми W у борта' },
       { x: 178, z: 188, y: 1.3, r: 3.0, hint: 'Выше: W подтягивается, Space — отпрыгнуть' },

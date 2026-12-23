@@ -6,9 +6,10 @@ import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { VERSION, MAX_PLAYERS, BROADCAST_HZ, MAX_SPEED, MAX_JUMP, MIN_RUN_MS, cleanName, roomKey, saneState, sortRecords } from '../src/protocol.js';
+import { VERSION, MAX_PLAYERS, BROADCAST_HZ, MIN_RUN_MS, cleanName, roomKey, saneState, clampSpeed, CPS_NEED, sortRecords } from '../src/protocol.js';
 
 const ROOM_TTL_MS = 120_000;
+const PING_TIMEOUT_MS = 45_000; // молчим дольше — соединение мёртвое, вычищаем
 const TOKEN_TTL_MS = 60 * 60 * 24 * 30 * 1000; // сессия на 30 дней
 
 function openDb(path) {
@@ -103,16 +104,21 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
   wss.on('connection', (ws) => {
     let me = null, r = null;
     let budget = 40; // сообщений в секунду — защита от флуда
+    let alive = Date.now(); // последнее живое сообщение: « half-open » соединения вычищаем
     const refill = setInterval(() => { budget = 40; }, 1000);
+    const pingCheck = setInterval(() => {
+      if (Date.now() - alive > PING_TIMEOUT_MS) { try { ws.terminate(); } catch {} }
+    }, 15_000);
 
     ws.on('message', (raw) => {
+      alive = Date.now();
       if (budget-- <= 0) return;
       let m; try { m = JSON.parse(raw); } catch { return; }
       if (!m || typeof m.t !== 'string') return;
 
       if (m.t === 'join' || m.t === 'hello') {
         if (me) return;
-        const route = String(m.route || 'city').slice(0, 24);
+        const route = String(m.route || 'course').slice(0, 24);
         const seed = Number.isFinite(+m.seed) ? +m.seed : 0;
         r = room(roomKey(route, seed));
         if (r.players.size >= MAX_PLAYERS) { ws.send(JSON.stringify({ t: 'full' })); ws.close(); return; }
@@ -130,7 +136,9 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
         }
         setName.run(name, Date.now(), id);
 
-        me = { id, token, name, state: { x: 0, y: 0, z: 0, yaw: 0, spd: 0, air: 0, st: 'ground' }, last: null, ws };
+        const dup = r.players.get(id);
+        if (dup && dup.ws !== ws) { try { dup.ws.close(4001, 'replaced'); } catch {} }
+        me = { id, token, name, state: { x: 0, y: 0, z: 0, yaw: 0, spd: 0, air: 0, st: 'ground' }, last: null, t0: 0, ws };
         r.players.set(id, me);
         ws.send(JSON.stringify({ t: 'joined', id, token, name, room: r.key, players: roster(r), ver: VERSION, t0: r.t0 || 0 }));
         broadcast(r, { t: 'join', id, name, state: me.state });
@@ -141,24 +149,25 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
 
       if (m.t === 'state') {
         if (!saneState(m)) return;
-        const spd = Number.isFinite(+m.spd) ? Math.min(+m.spd, MAX_SPEED) : 0;
-        if (me.last) {
-          const d = Math.hypot(m.x - me.last.x, m.y - me.last.y, m.z - me.last.z);
-          if (d > MAX_JUMP + spd * 0.2) return; // телепорт — не принимаем
-        }
+        const spd = clampSpeed(m.spd); // зипы разгоняются до 67 м/с
+        // last обновляем всегда: иначе после респавна, клавиш 1/2 или зипа игрок
+        // «пропадает» — все пакеты считаются телепортом от старой точки
         me.last = { x: m.x, y: m.y, z: m.z };
         me.state = { x: m.x, y: m.y, z: m.z, yaw: m.yaw, spd, air: m.air ? 1 : 0, st: m.st || 'ground' };
         r.dirty = true;
         return;
       }
-      if (m.t === 'start') { r.t0 = Date.now(); broadcast(r, { t: 'run', t0: r.t0 }); return; }
+      // время забега — персональное: старт и финиш одного игрока, r.t0 не трогаем
+      if (m.t === 'start') { me.t0 = Date.now(); broadcast(r, { t: 'run', id: me.id, t0: me.t0 }); return; }
       if (m.t === 'finish') {
-        if (!r.t0) return;
-        const ms = Date.now() - r.t0;
+        if (!me.t0) return;
+        const ms = Date.now() - me.t0;
+        me.t0 = 0;
         if (ms < minRunMs || ms > 3600000) return;
         const cps = Number.isFinite(+m.cps) ? +m.cps : 0;
         const [route, seed] = r.key.split(':');
-        r.t0 = 0;
+        const need = CPS_NEED[route];
+        if (need && cps < need - 1) return; // финиш без чекпоинтов не засчитываем
         insRun.run(me.name, me.id, route, Number(seed), Math.round(ms), cps, Date.now());
         broadcast(r, { t: 'finished', id: me.id, name: me.name, ms, cps });
         sendRecords(r);
@@ -169,12 +178,13 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
         ws.send(JSON.stringify({ t: 'history', list }));
         return;
       }
-      if (m.t === 'ping') { ws.send(JSON.stringify({ t: 'pong', c: m.c, now: Date.now() })); return; }
+      if (m.t === 'ping') { alive = Date.now(); ws.send(JSON.stringify({ t: 'pong', c: m.c, now: Date.now() })); return; }
     });
 
     ws.on('close', () => {
-      clearInterval(refill);
+      clearInterval(refill); clearInterval(pingCheck);
       if (!me || !r) return;
+      if (r.players.get(me.id) !== me) return; // профиль занят другой вкладкой
       r.players.delete(me.id);
       broadcast(r, { t: 'leave', id: me.id });
       if (!r.players.size) r.lastEmpty = Date.now();

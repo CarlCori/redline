@@ -28,7 +28,7 @@
   <h1>REDLINE — рекорды</h1>
   <p class="sub">Топ забегов в комнате «маршрут + сид». Таблица живёт на сервере.</p>
   <form id="f">
-    <input name="route" value="city" placeholder="маршрут" size="10">
+    <input name="route" value="course" placeholder="маршрут" size="10">
     <input name="seed" value="12345" placeholder="сид" inputmode="numeric">
     <input name="limit" value="10" placeholder="сколько" size="6" inputmode="numeric">
     <button type="submit">Показать</button>
@@ -51,6 +51,10 @@
     } catch (e) { st.textContent = 'Сервер рекордов недоступен.'; }
   }
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // ?route=roofs&seed=7 в адресе — открываем именно эту комнату
+  const q = new URLSearchParams(location.search);
+  if (q.get('route')) document.querySelector('[name=route]').value = q.get('route').slice(0, 24);
+  if (q.get('seed')) document.querySelector('[name=seed]').value = q.get('seed').slice(0, 12);
   document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); load(); });
   load();
   setInterval(load, 10000);

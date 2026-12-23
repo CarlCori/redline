@@ -3,7 +3,7 @@ import { World } from './world.js';
 import { Player } from './player.js';
 import { Input } from './input.js';
 import { createAudio } from './audio.js';
-import { setSeed, getSeed } from './world.js';
+import { setSeed, mapSeed, getSeed } from './world.js';
 import { Net, wsUrl } from './net.js';
 import { Session, fmt } from './session.js';
 
@@ -44,9 +44,12 @@ scene.add(sun.target);
 
 // ---------------- мир и игрок ----------------
 
-// ?seed=123 — воспроизводимая карта (для рекордов и обучения)
+// ?seed=123 — воспроизводимая карта; по умолчанию общий город (12345),
+// ?seed=random — случайный. Комната онлайна строится по этому же сиду.
 const seedParam = new URLSearchParams(location.search).get('seed');
-if (seedParam !== null && seedParam !== '') setSeed(parseInt(seedParam, 10) || 1);
+if (seedParam === 'random') setSeed((Date.now() % 1000000) | 1);
+else if (seedParam !== null && seedParam !== '') setSeed(parseInt(seedParam, 10) || 12345);
+else setSeed(12345);
 const world = new World().build();
 world.group.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
 const urlRoute = new URLSearchParams(location.search).get('route') === 'roofs' ? 'roofs' : null;
@@ -91,18 +94,31 @@ const STATE_NAMES = {
   zip: 'Зиплайн — Space прыжок, E слезть',
 };
 
-overlay.addEventListener('click', () => {
+overlay.addEventListener('click', (e) => {
+  // клик по нику и кнопкам не захватывает мышь
+  if (e.target && e.target.closest && e.target.closest('input, button')) return;
   audio.unlock();
   const r = input.requestLock(renderer.domElement);
   if (r && r.catch) r.catch(() => {}); // Chrome может отклонить повторный запрос
 });
 document.addEventListener('pointerlockchange', () => {
-  overlay.classList.toggle('hidden', input.locked);
-  // продолжить после финиша: карточка убирается, R — начать заново
-  if (input.locked) finishEl.classList.add('hidden');
+  // после финиша оверлей не показываем: легенда управления закрывает карточку рекорда
+  overlay.classList.toggle('hidden', input.locked || session.finished);
+  // продолжить после финиша: карточку убирает клик; R и Enter — начать заново
+  if (input.locked && !session.finished) finishEl.classList.add('hidden');
 });
 
 window.addEventListener('keydown', (e) => {
+  if (e.target && e.target.tagName === 'INPUT') return; // печатаем ник — не играем
+  if (e.code === 'Enter' && session.finished) {
+    // ещё раз: карточка убирается, курс и таймер сбрасываются
+    finishEl.classList.add('hidden');
+    world.resetCourse();
+    buildRings();
+    session.reset();
+    overlay.classList.toggle('hidden', input.locked);
+    return;
+  }
   if (e.code === 'KeyM') {
     muted = !muted;
     audio.mute(muted);
@@ -214,19 +230,45 @@ const myName = (() => {
   } catch { return { name: '', persist: false }; }
 })();
 const net = new Net({
-  scene, route: urlRoute || 'city', seed: getSeed(), name: myName.name, persist: myName.persist,
+  scene, route: urlRoute || 'course', seed: mapSeed(), name: myName.name, persist: myName.persist,
   url: mpParam === '0' ? null : (typeof location !== 'undefined' ? wsUrl(location) : null),
 });
 net.connect();
 let wasRunOn = false;
 
-// DOM-реакция на события забега (вся логика — в Session)
-session.onSplit = ({ prev, total, index, last }) => {
-  splitEl.textContent = `Сплит ${prev.toFixed(1)} с · всего ${total.toFixed(1)} с`;
-  splitEl.classList.remove('hidden');
-  if (last) cpHintEl.textContent = 'Финиш!';
-};
-session.onFinish = ({ time, best: b, record, splits: sp, top: tl, placement }) => {
+// ---- оверлей: ник, комната, ссылка «сыграем вместе» ----
+const nickInput = document.getElementById('nickInput');
+const roomInfo = document.getElementById('roomInfo');
+const copyLink = document.getElementById('copyLink');
+function roomLabel() {
+  return `Комната: ${world.route === 'roofs' ? 'крыши' : 'курс'} · сид ${mapSeed()}`;
+}
+// «Рекорды» открывают таблицу именно нашей комнаты
+function updateRecLink() {
+  const rl = document.getElementById('recLink');
+  if (rl) rl.href = `records.html?route=${encodeURIComponent(world.route)}&seed=${mapSeed()}`;
+}
+updateRecLink();
+if (roomInfo) roomInfo.textContent = roomLabel();
+if (nickInput) {
+  nickInput.value = myName.persist ? myName.name : '';
+  nickInput.addEventListener('change', () => net.setName(nickInput.value));
+  nickInput.addEventListener('keydown', (e) => e.stopPropagation());
+}
+if (copyLink) {
+  copyLink.addEventListener('click', async () => {
+    const u = new URL(location.href);
+    u.searchParams.set('seed', String(mapSeed()));
+    u.searchParams.set('route', world.route);
+    copyLink.textContent = 'Ссылка скопирована';
+    try { await navigator.clipboard.writeText(u.toString()); } catch { window.prompt('Ссылка:', u.toString()); }
+    setTimeout(() => { copyLink.textContent = 'Скопировать ссылку'; }, 2500);
+  });
+}
+
+function renderFinish() {
+  if (!lastFinish) return;
+  const { time, b, record, sp, tl, placement } = lastFinish;
   const place = placement > 0 ? `Место в таблице: ${placement}` : '';
   finishTitle.textContent = record ? 'Новый рекорд!' : 'Финиш';
   const table = tl.map((e, i) => `  ${i + 1}. ${fmt(e.t)} · seed ${e.seed}`).join('\n');
@@ -234,13 +276,28 @@ session.onFinish = ({ time, best: b, record, splits: sp, top: tl, placement }) =
     `Время: ${fmt(time)}\nЛучшее: ${fmt(b)}${place ? `\n${place}` : ''}\n` +
     sp.map((s, i) => `  ${i + 1}. ${fmt(s)}`).join('\n') +
     (table ? `\nТоп-${tl.length} по маршруту:\n${table}` : '');
-  const online = net.info().records;
+  updateRecLink();
+  const online = net.info().records; // онлайн-топ всегда свежий
   if (online.length) {
     finishBody.textContent += '\nОнлайн-топ:\n' + online.map((e, i) => `  ${i + 1}. ${e.name} ${fmt(e.ms / 1000)}`).join('\n');
   }
+}
+
+// DOM-реакция на события забега (вся логика — в Session)
+session.onSplit = ({ prev, total, index, last }) => {
+  splitEl.textContent = `Сплит ${prev.toFixed(1)} с · всего ${total.toFixed(1)} с`;
+  splitEl.classList.remove('hidden');
+  if (last) cpHintEl.textContent = 'Финиш!';
+};
+let recSig = ''; // подпись онлайн-топа
+let lastFinish = null; // данные последнего забега — карточку перерисовываем и при новых рекордах
+session.onFinish = ({ time, best: b, record, splits: sp, top: tl, placement }) => {
+  lastFinish = { time, b, record, sp, tl, placement };
+  renderFinish();
   if (net.status === 'online') net.finishRun(world.cpIndex);
   finishEl.classList.remove('hidden');
   timerEl.classList.add('hidden');
+  overlay.classList.add('hidden'); // легенда управления не закрывает карточку финиша
   // финиш: снимаем захват мыши — карточку с временем и таблицей видно,
   // клик продолжает забег, R начинает заново
   if (document.exitPointerLock) document.exitPointerLock();
@@ -250,8 +307,13 @@ function hideRunUI() {
   finishEl.classList.add('hidden');
   timerEl.classList.add('hidden');
 }
-session.onRoute = () => { buildRings(); hideRunUI(); };
-session.onCourseReset = () => { buildRings(); hideRunUI(); };
+session.onRoute = () => { buildRings(); hideRunUI(); if (roomInfo) roomInfo.textContent = roomLabel(); updateRecLink(); };
+session.onCourseReset = () => {
+  buildRings();
+  hideRunUI();
+  // R после финиша: захвата мыши нет — возвращаем оверлей управления
+  overlay.classList.toggle('hidden', input.locked);
+};
 
 // ?route=roofs — сразу на старте маршрута, таймер ждёт ухода со старта
 if (urlRoute) { session.teleportStart(); buildRings(); }
@@ -268,8 +330,7 @@ session.passCheckpoints = () => {
 let zipSqueal = 0;
 let fov = 75;
 
-function loop(now) {
-// ?debug=1 — отладочный хук приёмки (телепорт по чекпоинтам, снятие рекордов)
+// ?debug=1 — отладочный хук приёмки (создаётся один раз, а не каждый кадр)
 if (new URLSearchParams(location.search).get('debug') === '1') {
   window.__dbg = {
     player, world, input, session, net,
@@ -284,6 +345,7 @@ if (new URLSearchParams(location.search).get('debug') === '1') {
   };
 }
 
+function loop(now) {
   const dt = Math.min((now - prev) / 1000, 0.05);
   prev = now;
 
@@ -301,14 +363,22 @@ if (new URLSearchParams(location.search).get('debug') === '1') {
 
   // маршрут: 1 — курс, 2 — крыши (клавиши читаются до endFrame)
   session.routeKeys((c) => input.consume(c));
+  // комната следует за маршрутом: забеги по крышам уходят в свою таблицу
+  if (session.route && session.route !== net.route) net.setRoute(session.route);
   // онлайн: старт забега объявляет сервер, чужие аватары двигаются
   if (net.status === 'online') {
     if (session.runOn && !wasRunOn) net.beginRun();
     wasRunOn = session.runOn;
   }
   net.update(dt, player);
+
+  // онлайн-топ на карточке финиша — свежий: перерисовываем, когда сервер прислал новые рекорды
+  if (session.finished && !finishEl.classList.contains('hidden')) {
+    const sig = net.info().records.map((e) => `${e.id}:${e.ms}`).join(',');
+    if (sig !== recSig) { recSig = sig; renderFinish(); }
+  }
   // таймер, чекпоинты, рекорды — в Session
-  session.update(dt, { paused });
+  session.update(dt, { paused, now });
   timerEl.textContent = fmt(session.runT);
   timerEl.classList.toggle('hidden', session.finished || (!session.runOn && session.runT === 0));
   if (session.splitT <= 0) splitEl.classList.add('hidden');
