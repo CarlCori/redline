@@ -1099,6 +1099,53 @@ const P = await import('../src/protocol.js');
   check('крыши маршрута лезутся с земли или прилетают зипом', bad.length === 0, bad.join(', '));
 }
 
+// ================= блок 43: призрак лучшего забега (E2) =================
+{
+  const G = await import('../src/ghost.js');
+  const S = await import('../src/session.js');
+
+  // воспроизведение: 5 отсчётов в секунду, интерполяция между ними
+  const gh = new G.Ghost({ t: 1, seed: 5, s: [[0, 0, 0], [2, 0, 0]] });
+  check('призрак: старт на первом отсчёте', gh.update(0) && gh.pos.x === 0, JSON.stringify(gh.pos));
+  check('призрак: интерполяция между отсчётами', gh.update(0.1) && Math.abs(gh.pos.x - 1) < 1e-9, JSON.stringify(gh.pos));
+  check('призрак: конец траектории гасит призрака', !gh.update(1) && !gh.active, '');
+  check('призрак: пустая запись не показывается', !new G.Ghost(null).update(0), '');
+  check('призрак: чужой сид не годится', G.ghostFor({ course: { t: 1, seed: 7, s: [[0, 0, 0], [1, 0, 0]] } }, 'course', 5) === null, '');
+  check('призрак: битое хранилище переживается', Object.keys(G.loadGhosts({ getItem: () => '{не json' })).length === 0, '');
+  check('призрак: мусор в записи отсеивается', Object.keys(G.loadGhosts({ getItem: () => JSON.stringify({ course: { t: 1, seed: 5, s: [[0, 0], ['x', 1, 2]] } }) })).length === 0, '');
+
+  const store = { v: null, getItem() { return this.v; }, setItem(k, val) { this.v = val; } };
+  const mk = (best, ghosts, saveGhost) => {
+    const cps = Array.from({ length: 6 }, (_, i) => ({ x: i * 10, z: 0, y: 0, r: 1 }));
+    const world = {
+      route: 'course', cpIndex: 0, checkpoints: cps, mapSeed: 5, courseSpawn: { x: 0, y: 0, z: 0 },
+      passCheckpoint() { if (this.cpIndex < cps.length) { this.cpIndex++; return true; } return false; },
+    };
+    const player = { pos: { x: 0, y: 0, z: 0 }, respawnCount: 0 };
+    let vnow = 0;
+    const upd = (sess, step = 100) => { vnow += step; sess.update(step / 1000, { now: vnow }); return vnow; };
+    return { sess: new S.Session({ world, player, best, ghosts, clock: () => vnow, saveGhost }), player, upd, world, best };
+  };
+
+  // быстрый забег: чекпоинты по 1 с, игрок едет по X
+  const a = mk({}, {}, (g) => { a.saved = g; G.saveGhosts(g, store); });
+  a.sess.start(0);
+  for (let i = 0; i < 6; i++) { a.player.pos.x = i * 5; a.upd(a.sess, 200); } // 1.2 с забега
+  check('призрак: траектория пишется ~5 раз в секунду', a.sess.rec.length >= 6 && a.sess.rec.length <= 8, String(a.sess.rec.length));
+  check('призрак: отсчёты округлены до 0.1', a.sess.rec.every((p) => Math.abs(p[0] * 10 - Math.round(p[0] * 10)) < 1e-9), JSON.stringify(a.sess.rec[0]));
+  check('призрак: рекорд сохраняет траекторию', a.saved && a.saved.course.s.length === a.sess.rec.length && a.saved.course.seed === 5, JSON.stringify(a.saved));
+  check('призрак: запись лежит в хранилище', JSON.parse(store.v).course.s.length > 2, String(store.v).slice(0, 40));
+
+  // медленный забег на том же сиде: траектория рекорда не перезаписывается
+  const b = mk({ course: a.best.course }, JSON.parse(store.v), (g) => { b.saved = g; G.saveGhosts(g, store); });
+  b.world.cpIndex = 0;
+  b.sess.start(0);
+  for (let i = 0; i < 6; i++) b.upd(b.sess, 400); // медленный забег финиширует через 2.4 с
+  check('призрак: медленный забег не перезаписывает рекорд', b.saved === undefined, '');
+  check('призрак: призрак прежнего забега едет рядом', b.sess.ghost && b.sess.ghost.update(0.5) && b.sess.ghost.active, '');
+  check('призрак: респавн/сброс гасит призрака', (b.sess.reset(), !b.sess.ghost.active), '');
+}
+
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 

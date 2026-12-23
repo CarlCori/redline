@@ -8,6 +8,8 @@ import { Net, wsUrl } from './net.js';
 import { Session, fmt, MEDAL_NAMES } from './session.js';
 import { daySeed } from './protocol.js';
 import { loadOpts, saveOpts, optsFromUrl, OPTS_DEFAULT } from './opts.js';
+import { loadGhosts, saveGhosts } from './ghost.js';
+import { buildAvatar } from './avatar.js';
 
 // ---------------- рендер ----------------
 
@@ -217,7 +219,17 @@ const session = new Session({
   world, player, best, top,
   save: (b) => { try { localStorage.setItem('redline.best', JSON.stringify(b)); } catch (e) {} },
   saveTop: (t) => { try { localStorage.setItem('redline.top', JSON.stringify(t)); } catch (e) {} },
+  ghosts: (() => { try { return loadGhosts(); } catch (e) { return {}; } })(),
+  saveGhost: (g) => saveGhosts(g),
 });
+
+// призрак лучшего забега: полупрозрачный аватар, едет по записанной траектории (E2)
+const ghostAv = buildAvatar(0, 'призрак');
+ghostAv.group.traverse((o) => {
+  if (o.material) { o.material.transparent = true; o.material.opacity = 0.4; o.material.depthWrite = false; }
+});
+ghostAv.group.visible = false;
+scene.add(ghostAv.group);
 
 // ---- онлайн: чужие бегуны, старт забега от сервера, онлайн-топ ----
 // ?mp=1 — включить онлайн, ?mp=0 — выключить; без релея игра молча остаётся одиночной
@@ -392,13 +404,16 @@ let fov = 75;
 // ?debug=1 — отладочный хук приёмки (создаётся один раз, а не каждый кадр)
 if (new URLSearchParams(location.search).get('debug') === '1') {
   window.__dbg = {
-    player, world, input, session, net,
+    player, world, input, session, net, ghostAv,
     get runT() { return session.runT; },
     get runOn() { return session.runOn; },
     get finished() { return session.finished; },
     get frames() { return renderer.info.render.frame; },
     get route() { return world.route; },
-    resetRecords() { localStorage.removeItem('redline.best'); localStorage.removeItem('redline.top'); session.best = {}; session.top = {}; },
+    resetRecords() {
+      localStorage.removeItem('redline.best'); localStorage.removeItem('redline.top'); localStorage.removeItem('redline.ghost');
+      session.best = {}; session.top = {}; session.ghosts = {}; session.ghost = null;
+    },
     teleport(i) { const c = world.checkpoints[i]; if (!c) return false;
       player.pos.set(c.x, c.y + 0.1, c.z); player.vel.set(0, 0, 0); return true; },
   };
@@ -441,6 +456,13 @@ function loop(now) {
   }
   // таймер, чекпоинты, рекорды — в Session
   session.update(dt, { paused, now });
+  // призрак: виден, пока траектория прошлого забега ещё идёт
+  const gh = session.ghost;
+  ghostAv.group.visible = !!(gh && gh.active);
+  if (gh && gh.active) {
+    ghostAv.group.position.set(gh.pos.x, gh.pos.y, gh.pos.z);
+    ghostAv.update(dt, 6, false);
+  }
   timerEl.textContent = fmt(session.runT);
   timerEl.classList.toggle('hidden', session.finished || (!session.runOn && session.runT === 0));
   if (session.splitT <= 0) splitEl.classList.add('hidden');

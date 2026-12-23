@@ -1,6 +1,7 @@
 // Логика забега без DOM: таймер, маршруты, чекпоинты, рекорды.
 // Вынесено из main.js, чтобы это покрылось Node-тестами (именно здесь был баг с клавишами 1/2).
 import { mapSeed } from './world.js';
+import { Ghost, ghostFor, GHOST_HZ, GHOST_MAX } from './ghost.js';
 
 export const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 export const TOP_N = 5;
@@ -9,11 +10,13 @@ export const MEDALS = { course: { gold: 26, silver: 34, bronze: 48 }, roofs: { g
 export const MEDAL_NAMES = { gold: '🥇 Золото', silver: '🥈 Серебро', bronze: '🥉 Бронза' };
 
 export class Session {
-  constructor({ world, player, best = {}, top = {}, save = null, saveTop = null, clock = null }) {
+  constructor({ world, player, best = {}, top = {}, save = null, saveTop = null, clock = null, ghosts = null, saveGhost = null }) {
     this.world = world;
     this.player = player;
     this.best = best;
     this.top = top || {}; // { маршрут: [{ t, seed }] } — таблица лучших
+    this.ghosts = ghosts || {}; // { маршрут: { t, seed, s } } — траектории лучших забегов (E2)
+    this.saveGhost = saveGhost;
     this.save = save; // (best) => void — сохранение рекордов
     this.saveTop = saveTop;
     this.clock = clock || (() => performance.now()); // в тестах — виртуальные часы
@@ -24,7 +27,9 @@ export class Session {
     this.splits = [];
     this.seenRespawns = player.respawnCount;
     this.splitT = 0; // сколько ещё показывать сплит
-    this.ghost = null; // запись лучшего забега маршрута (E2)
+    this.ghost = null; // призрак лучшего забега: воспроизводится поверх текущего (E2)
+    this.rec = []; // траектория текущего забега
+    this.recNext = 0;
     this.lastSplit = 0;
     this.record = false;
     // колбэки для DOM-слоя
@@ -67,12 +72,18 @@ export class Session {
   start(now) {
     this.runOn = true; this.runT = 0; this.runStart = now == null ? this.clock() : now; this.splits = []; this.finished = false;
     this.splitT = 0; this.lastSplit = 0; this.record = false;
+    this.rec = []; this.recNext = 0; // пишем траекторию забега
+    this.ghost = new Ghost(ghostFor(this.ghosts, this.world.route, this.seed()));
   }
+
+  // сид текущего города — призрак годится только к своему сиду
+  seed() { return this.world.mapSeed ?? mapSeed(); }
 
   // сброс без старта: время пойдёт, когда уйдём со стартовой точки
   reset() {
     this.runOn = false; this.runT = 0; this.runStart = 0; this.splits = []; this.finished = false;
     this.splitT = 0; this.lastSplit = 0; this.record = false;
+    if (this.ghost) this.ghost.stop();
   }
 
   // now — стенные часы (performance.now): таймер забега не отстаёт на слабом железе,
@@ -92,9 +103,22 @@ export class Session {
       const d = Math.hypot(this.player.pos.x - s.x, this.player.pos.z - s.z);
       if (d > 4) this.start(this.nowMs); // старт забега — уход со стартовой точки
     }
-    if (this.runOn) this.runT = (this.nowMs - this.runStart) / 1000;
+    if (this.runOn) {
+      this.runT = (this.nowMs - this.runStart) / 1000;
+      this.recordTraj();
+    }
+    if (this.ghost) this.ghost.update(this.runOn ? this.runT : (this.finished ? this.runT : 0));
     if (this.splitT > 0) this.splitT = Math.max(0, this.splitT - dt);
     this.passCheckpoints();
+  }
+
+  // отсчёт траектории 5 раз в секунду — призрак сглаживается интерполяцией
+  recordTraj() {
+    if (this.rec.length >= GHOST_MAX) return;
+    while (this.runT >= this.recNext && this.rec.length < GHOST_MAX) {
+      this.rec.push([Math.round(this.player.pos.x * 10) / 10, Math.round(this.player.pos.y * 10) / 10, Math.round(this.player.pos.z * 10) / 10]);
+      this.recNext += 1 / GHOST_HZ;
+    }
   }
 
   passCheckpoints() {
@@ -139,6 +163,11 @@ export class Session {
     if (this.record) {
       this.best[key] = this.runT;
       if (this.save) this.save(this.best);
+      // траектория лучшего забега становится призраком следующего (E2)
+      if (this.rec.length >= 2) {
+        this.ghosts[key] = { t: this.runT, seed: this.seed(), s: this.rec.slice() };
+        if (this.saveGhost) this.saveGhost(this.ghosts);
+      }
     }
     // таблица лучших по маршруту: сортировка по времени, храним seed для повторения
     const ref = this.refSplits(); // сплиты прежнего лучшего — до записи нового
@@ -146,7 +175,7 @@ export class Session {
     list.push({ t: this.runT, seed: this.world.mapSeed ?? mapSeed(), splits: this.splits.slice() });
     list.sort((a, b) => a.t - b.t);
     const cut = list.slice(0, TOP_N);
-    const mine = this.world.mapSeed ?? mapSeed();
+    const mine = this.seed();
     this.placement = cut.findIndex((e) => e.t === this.runT && e.seed === mine) + 1;
     this.top[key] = cut;
     if (this.saveTop) this.saveTop(this.top);
