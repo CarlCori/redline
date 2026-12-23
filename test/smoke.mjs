@@ -1006,6 +1006,99 @@ const P = await import('../src/protocol.js');
   check('сплиты прежнего лучшего передаются на финиш', (s2.lastRef === undefined) && Array.isArray(s1.top.course[0].splits), '');
 }
 
+// ---------- блок 40: честная достижимость — трубы от земли, зипы, крыши маршрута ----------
+{
+  let badZip = 0, noLadder = 0, noPipe = 0, roofs = 0, zips = 0;
+  for (const sd of [12345, 7, 4242]) {
+    setSeed(sd);
+    const w = new World().build();
+    for (const z of w.ziplines) {
+      zips++;
+      if (!z.aIn || !z.bIn) { badZip++; continue; }
+      // дотяжимость: трос должен быть в 2.8 м от кисти (1.62 м над точкой приземления)
+      const dist = (P) => {
+        const px = P.x, py = P.y + 1.62, pz = P.z;
+        const ax = z.a.x, ay = z.a.y, az = z.a.z;
+        const dx = z.b.x - ax, dy = z.b.y - ay, dz = z.b.z - az;
+        const L = dx * dx + dy * dy + dz * dz || 1;
+        const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy + (pz - az) * dz) / L));
+        return Math.hypot(px - (ax + dx * t), py - (ay + dy * t), pz - (az + dz * t));
+      };
+      // учебный зип курса заканчивается падением на землю — к концу троса дотягиваться не нужно
+      if (dist(z.aIn) > 2.8 || (!z.course && dist(z.bIn) > 2.8)) badZip++;
+    }
+    const teach = w.ziplines.find(z => z.course);
+    if (!teach) badZip++;
+    else if (teach.aIn.y > 0.2
+      && !w.colliders.some(c => c.t === 'l' && c.bottom < 1 && c.top >= teach.aIn.y - 0.6
+        && Math.hypot(c.x - teach.aIn.x, c.z - teach.aIn.z) < 1.4)) noLadder++;
+    w.setRoute('roofs');
+    for (let i = 1; i < w.checkpoints.length - 1; i++) {
+      const cp = w.checkpoints[i]; roofs++;
+      const roof = w.colliders.find(c => c.t === 'b' && c.roof
+        && cp.x >= c.minX && cp.x <= c.maxX && cp.z >= c.minZ && cp.z <= c.maxZ
+        && Math.abs(c.top - cp.y) < 0.6);
+      const ok = roof && w.colliders.some(c => c.t === 'l' && c.bottom < 1 && c.top >= roof.top - 0.8
+        && c.x > roof.minX - 1.5 && c.x < roof.maxX + 1.5 && c.z > roof.minZ - 1.5 && c.z < roof.maxZ + 1.5);
+      if (!ok) noPipe++;
+    }
+  }
+  check('приземления зипов — в дотяжимости 2.8 м', badZip === 0, `плохих ${badZip} из ${zips}`);
+  check('учебный зип курса берётся с лестницы на столбе', noLadder === 0, `без лестницы ${noLadder}`);
+  check('у каждой крыши маршрута есть труба от земли', noPipe === 0, `без трубы ${noPipe} из ${roofs}`);
+}
+
+// ---------- блок 41: койот-тайм — прыжок сразу после срыва с края засчитывается ----------
+{
+  setSeed(12345);
+  const w = new World().build();
+  const roof = w.colliders.find((c) => c.t === 'b' && c.roof && c.top > 20);
+  const cz = (roof.minZ + roof.maxZ) / 2;
+  // wait — сколько кадров стоять в воздухе до прыжка (койот ≈ 6 кадров при 1/60)
+  const jumpAfterLeave = (wait) => {
+    const q = new Player(w, makeInput());
+    q.pos.set(roof.maxX - 0.3, roof.top + 0.05, cz);
+    q.vel.set(3, 0, 0); q.state = 'ground'; q.grounded = true;
+    let left = -1;
+    for (let i = 0; i < 40; i++) {
+      q.update(1 / 60, makeInput());
+      if (q.state === 'air' && left < 0) left = i;
+      if (left >= 0 && i >= left + wait) break;
+    }
+    if (left < 0) return false;
+    const vy = q.vel.y, st = q.state;
+    q.update(1 / 60, makeInput({}, new Set(['Space'])));
+    return q.vel.y > vy + 1 ? (st === 'air' ? true : false) : false;
+  };
+  check('прыжок в окно койота засчитывается', jumpAfterLeave(0), '');
+  check('койот-тайм истекает за десять кадров', !jumpAfterLeave(12), '');
+}
+
+// ---------- блок 42: крыши маршрута лезутся с земли (хват ~24 с ≈ 80 м) ----------
+{
+  setSeed(12345);
+  const w = new World().build();
+  w.setRoute('roofs');
+  const roofs = w.colliders.filter((c) => c.t === 'b' && c.roof);
+  const pipes = w.colliders.filter((c) => c.t === 'l' && c.bottom < 1 && c.top - c.bottom <= 78);
+  const hasPipe = (r) => pipes.some((p) => p.top >= r.top - 0.8
+    && Math.abs(p.x - (r.minX + r.maxX) / 2) <= (r.maxX - r.minX) / 2 + 1.5
+    && Math.abs(p.z - (r.minZ + r.maxZ) / 2) <= (r.maxZ - r.minZ) / 2 + 1.5);
+  const onRoof = (x, z, top) => roofs.some((r) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ && Math.abs(r.top - top) < 0.6);
+  const bad = [];
+  for (const cp of w.checkpoints.slice(1)) {
+    if (cp.y < 1) continue; // стартовый чекпоинт на земле
+    const r = roofs.find((r) => cp.x >= r.minX && cp.x <= r.maxX && cp.z >= r.minZ && cp.z <= r.maxZ && Math.abs(r.top - cp.y) < 0.6);
+    if (!r) { bad.push(`${cp.y}: нет кровли`); continue; }
+    if (hasPipe(r)) continue;
+    const zip = w.ziplines.find((z) => !z.course && Math.abs(z.bIn.y - r.top) < 3
+      && z.bIn.x >= r.minX && z.bIn.x <= r.maxX && z.bIn.z >= r.minZ && z.bIn.z <= r.maxZ
+      && onRoof(z.aIn.x, z.aIn.z, z.aTop) && hasPipe(roofs.find((q) => z.aIn.x >= q.minX && z.aIn.x <= q.maxX && z.aIn.z >= q.minZ && z.aIn.z <= q.maxZ && Math.abs(q.top - z.aTop) < 0.6)));
+    if (!zip) bad.push(`${cp.y} м`);
+  }
+  check('крыши маршрута лезутся с земли или прилетают зипом', bad.length === 0, bad.join(', '));
+}
+
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 

@@ -609,7 +609,10 @@ export class World {
     const land = this.ziplines.map((z) => z.bIn).filter(Boolean);
     const ok = roofs.map((c) => {
       const cx = (c.minX + c.maxX) / 2, cz = (c.minZ + c.maxZ) / 2, hw = (c.maxX - c.minX) / 2, hd = (c.maxZ - c.minZ) / 2;
-      const pipe = pipes.some((q) => q.top >= c.top - 0.8 && Math.abs(q.x - cx) <= hw + 1.5 && Math.abs(q.z - cz) <= hd + 1.5);
+      // труба считается только та, что идёт от земли: труба на верхних этажах на крышу не выводит
+      // хват держит ~24 с (≈80 м подъёма): труба длиннее — на крышу с улицы не лезешь
+      const pipe = pipes.some((q) => q.bottom < 1 && q.top >= c.top - 0.8 && q.top - q.bottom <= 78
+        && Math.abs(q.x - cx) <= hw + 1.5 && Math.abs(q.z - cz) <= hd + 1.5);
       const zip = land.some((q) => Math.abs(q.y - c.top) < 3 && q.x >= c.minX - 0.5 && q.x <= c.maxX + 0.5 && q.z >= c.minZ - 0.5 && q.z <= c.maxZ + 0.5);
       return { c, cx, cz, hw, hd, pipe, zip, ok: pipe || zip };
     });
@@ -638,6 +641,25 @@ export class World {
     const withPipe = pick(good.filter(r => r.pipe), 6);
     const rest = pick(good.filter(r => !r.pipe && !withPipe.some(w => w.r === r)), 6 - withPipe.length);
     const near = [...withPipe, ...rest].sort((a, b) => a.d - b.d);
+    // гарантия: на каждой крыше маршрута есть труба у фасада — забраться можно всегда
+    let added = 0;
+    for (const { c, r } of near) {
+      if (r.pipe) continue;
+      // недостижимую крышу трубой «лечить» не будем — маршрут её и так не берёт
+      if (!r.ok) continue;
+      const hw = (c.maxX - c.minX) / 2, hd = (c.maxZ - c.minZ) / 2;
+      const cx = (c.minX + c.maxX) / 2, cz = (c.minZ + c.maxZ) / 2;
+      if (c.top > 78) continue; // такую трубу с земли не вылезти — крыша достижима зипом
+      for (const [ox, oz] of [[hw + 0.25, 0], [0, hd + 0.25], [-hw - 0.25, 0], [0, -hd - 0.25],
+        [hw * 0.5 + hw * 0.5 + 0.25, hd + 0.25], [-hw - 0.25, -hd - 0.25], [hw + 0.25, hd + 0.25]]) {
+        if (!this._clearLanding(cx + ox, cz + oz, c.top)) continue;
+        this.addClimber(cx + ox, cz + oz, 0, c.top - 0.3); // труба от земли до кровли — забраться можно с улицы
+        r.pipe = true;
+        added++;
+        break;
+      }
+    }
+    if (added) this._buildGrid(); // новые коллайдеры должны попасть в сетку запросов
     const pts = [{ x: 190, z: 200, y: 0, r: 6, hint: 'Старт маршрута по крышам', start: true }];
     for (const { c, r } of near) {
       const how = r.pipe ? 'ищи трубу' : (r.zip ? 'прилетай зипом' : 'переход с соседней крыши');
@@ -733,7 +755,7 @@ export class World {
       { x: 190, z: 205, y: 0, r: 4.0, hint: 'Низкая перекладина: подкатись клавишей C' },
       { x: 158, z: 168, y: 0, r: 4.0, hint: 'Балка на высоте: прыжок и приземление' },
       { x: 196, z: 172, y: 0, r: 5.0, hint: 'Высокая стена: забег по стене (Shift + W у стены)' },
-      { x: 222, z: 158, y: 0, r: 5.0, hint: 'Финиш: зиплайн E между столбами' },
+      { x: 222, z: 158, y: 0, r: 5.0, hint: 'Финиш: лезь на столб (W) и жми E — зиплайн' },
     ];
 
     // 6) столбы для зиплайна
@@ -749,6 +771,8 @@ export class World {
     let b = pole(234, 158, 11);
     let aOn = { x: 210, z: 215, top: 14 }, bOn = { x: 234, z: 158, top: 11 };
     if (b.y > a.y) { const t = a; a = b; b = t; const o = aOn; aOn = bOn; bOn = o; }
+    // лестница на стартовом столбе: без неё зип с 14 м с земли не взять
+    this.addClimber(a.x + 0.45, a.z, 0, a.y - 0.15, true);
     this._manualZips.push({ a, b, A: aOn, B: bOn, course: true }); // учебный: приземление на землю в парке
   }
 
@@ -827,6 +851,24 @@ export class World {
       const len = a.distanceTo(b);
       if (len < 8) continue;
       const dir = b.clone().sub(a).normalize();
+      // точка на кровле: идём внутрь от края, но не дальше 2.4 м — иначе трос недосягаем
+      const inward = (P, C, top) => {
+        const dx = C.x - P.x, dz = C.z - P.z;
+        const d = Math.hypot(dx, dz) || 1;
+        const ux = dx / d, uz = dz / d;
+        for (let k = 0.6; k <= 2.4 + 1e-6; k += 0.45) {
+          const px = P.x + ux * k, pz = P.z + uz * k;
+          if (this._clearLanding(px, pz, top)) return new THREE.Vector3(px, top + 0.05, pz);
+        }
+        return null; // рядом со стойкой нет чистого места — такой трос не ставим
+      };
+      // учебный зип курса: старт — верх столба, приземление на землю в парке
+      const aIn = course ? a.clone() : inward(a, A, A.top);
+      const bIn = course
+        ? new THREE.Vector3(B.x + (B.x - b.x) / (Math.hypot(B.x - b.x, B.z - b.z) || 1) * 2, 0.05,
+                            B.z + (B.z - b.z) / (Math.hypot(B.x - b.x, B.z - b.z) || 1) * 2)
+        : inward(b, B, B.top);
+      if (!aIn || !bIn) continue; // трос, который нельзя взять или на который нельзя прилететь, не строим
       // трос — тонкий цилиндр, а не hairline: его реально видно
       const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, len, 6), cableMat);
       cable.position.copy(a).add(b).multiplyScalar(0.5);
@@ -840,32 +882,7 @@ export class World {
       // стойки ставим на кровли обоих зданий (учебный зип курса — на земле)
       if (!course) { pole(a, A.top); pole(b, B.top); }
       // точки приземления на кровлях (внутрь здания, на уровне крыши)
-      // точка приземления: 2.5 м внутрь контура крыши, на уровне кровли
-      // точка на кровле: идём внутрь от края, пока не найдём свободное место
-      // (иначе приземление прямо в венткоробку или под водонапорной башней)
-      const inward = (P, C, top) => {
-        const dx = C.x - P.x, dz = C.z - P.z;
-        const d = Math.hypot(dx, dz) || 1;
-        const ux = dx / d, uz = dz / d;
-        // сначала место вплотную к стойке: игрок должен дотянуться до троса (радиус 2.8)
-        const near = Math.min(d - 0.6, 2.0);
-        for (let k = 0.6; k <= near + 1e-6; k += 0.5) {
-          const px = P.x + ux * k, pz = P.z + uz * k;
-          if (this._clearLanding(px, pz, top)) return new THREE.Vector3(px, top + 0.05, pz);
-        }
-        const lim = Math.min(d - 0.6, 9);
-        for (let k = 2.2; k <= lim; k += 0.6) {
-          const px = P.x + ux * k, pz = P.z + uz * k;
-          if (this._clearLanding(px, pz, top)) return new THREE.Vector3(px, top + 0.05, pz);
-        }
-        const k = Math.min(2.5, d);
-        return new THREE.Vector3(P.x + ux * k, top + 0.05, P.z + uz * k);
-      };
-      // учебный зип курса: приземляемся на землю в парке, а не с 11 м в воздухе
-      const bIn = course ? new THREE.Vector3(B.x + (B.x - b.x) / (Math.hypot(B.x - b.x, B.z - b.z) || 1) * 2, 0.05,
-                                          B.z + (B.z - b.z) / (Math.hypot(B.x - b.x, B.z - b.z) || 1) * 2)
-                         : inward(b, B, B.top);
-      this.ziplines.push({ a, b, dir, len, aIn: inward(a, A, A.top), bIn, course: !!course,
+      this.ziplines.push({ a, b, dir, len, aIn, bIn, course: !!course,
         aTop: A.top, bTop: B.top }); // кровли концов — стойки стоят на них
     }
   }

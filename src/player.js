@@ -591,6 +591,12 @@ export class Player {
     this.gripT -= dt * (up > 0 ? 1 : 0.35);
     this.energy = Math.max(0, this.gripT / CFG.climbGrip * CFG.wallMax);
 
+    // на верху трубы можно сразу взять зип (учебный зип курса начинается со столба)
+    if (input.consume('KeyE')) {
+      this._tryZip();
+      if (this.state === 'zip') return;
+    }
+
     if (input.consume('Space')) {          // отпустить и отпрыгнуть
       this.vel.set(cl.ax * 2.2, 2.6, cl.az * 2.2);
       this.state = 'air';
@@ -710,6 +716,7 @@ export class Player {
       this.vel.set(0, 0, 0);
       this.wall = null;
       this.hang = null;
+      this.climb = null;
       this.rollT = 0;
       this.height = CFG.height;
     }
