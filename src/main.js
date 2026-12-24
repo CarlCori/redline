@@ -10,6 +10,7 @@ import { loadOpts, optsFromUrl } from './opts.js';
 import { loadGhosts, saveGhosts } from './ghost.js';
 import { buildAvatar } from './avatar.js';
 import { createNav } from './nav.js';
+import { createMinimap } from './minimap.js';
 import { createUI } from './ui.js';
 import { createSceneRig } from './scene.js';
 
@@ -101,6 +102,10 @@ let wasRunOn = false;
 
 const ui = createUI({ world, player, session, net, input, audio, opts, renderer, sun, nav });
 
+// миникарта: радар с центром на игроке, обновляется 10 раз в секунду
+const minimap = createMinimap(world, document.getElementById('minimap'));
+let mmT = 0;
+
 // призрак лучшего забега: полупрозрачный аватар, едет по записанной траектории (E2)
 const ghostAv = buildAvatar(0, 'призрак');
 ghostAv.group.traverse((o) => {
@@ -162,7 +167,7 @@ session.passCheckpoints = () => {
 // ?debug=1 — отладочный хук приёмки (создаётся один раз, а не каждый кадр)
 if (params.get('debug') === '1') {
   window.__dbg = {
-    player, world, input, session, net, ui, nav, ghostAv,
+    player, world, input, session, net, ui, nav, ghostAv, minimap,
     get runT() { return session.runT; },
     get runOn() { return session.runOn; },
     get finished() { return session.finished; },
@@ -274,6 +279,13 @@ function loop(now) {
   }
 
   ui.updateFps(dt);
+
+  // миникарта: 10 Гц, иначе канвас едыст слишком дорого
+  mmT -= dt;
+  if (mmT <= 0) {
+    mmT = 0.1;
+    minimap.draw(player, session, net, `${session.world.route} · ${session.seed()}`);
+  }
 
   rig.followSun(player.pos);
 

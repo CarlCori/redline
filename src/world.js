@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { CITY_HALF, CELL, CELLS, drawCityMap } from './mapdata.js';
 
 // ---------------------------------------------------------------------------
 // Город 2x2 км: кварталы 125 м (дорога 15 м + блок 110 м), от 1-этажных домов
@@ -21,9 +22,6 @@ function rnd() {
   return ((_seed >>> 0) % 1000000) / 1000000;
 }
 const R = (a, b) => a + rnd() * (b - a);
-const CITY_HALF = 1000;
-const CELL = 125;
-const CELLS = 16;
 
 // Тайл фасада: 12 м в ширину и 8 этажей (24 м) в высоту — 32 окна, каждое светится
 // независимо, поэтому зажжённые окна не выстраиваются колонной этаж-за-этажом.
@@ -224,47 +222,13 @@ export class World {
 
   // ---------------- земля ----------------
 
+  isPark(i, j) { return this._parks.has(i + ':' + j); }
+
   _ground() {
     const S = 2048;
     const c = document.createElement('canvas');
     c.width = S; c.height = S;
-    const g = c.getContext('2d');
-    const px = (v) => (v + CITY_HALF) / (CITY_HALF * 2) * S;
-    const sc = S / (CITY_HALF * 2);
-
-    g.fillStyle = '#3a3d42'; // асфальт
-    g.fillRect(0, 0, S, S);
-
-    for (let i = 0; i < CELLS; i++) {
-      for (let j = 0; j < CELLS; j++) {
-        const x0 = -CITY_HALF + i * CELL, z0 = -CITY_HALF + j * CELL;
-        const isPark = this._parks.has(i + ':' + j);
-        // тротуар по периметру блока, затем внутренность
-        g.fillStyle = '#8f9296';
-        g.fillRect(px(x0 + 5), px(z0 + 5), (CELL - 10) * sc, (CELL - 10) * sc);
-        g.fillStyle = isPark ? '#4d7a43' : '#7d8085';
-        g.fillRect(px(x0 + 6.5), px(z0 + 6.5), (CELL - 13) * sc, (CELL - 13) * sc);
-        if (isPark) {
-          // травяная крапина, чтобы парк не был плоским пятном
-          const rx = px(x0 + 6.5), rz = px(z0 + 6.5);
-          const rw = (CELL - 13) * sc;
-          for (let k = 0; k < 900; k++) {
-            g.fillStyle = rnd() < 0.5 ? '#5b8c4c' : '#3f6636';
-            g.fillRect(rx + rnd() * rw, rz + rnd() * rw, 3, 3);
-          }
-        }
-      }
-    }
-
-    // разметка по осевым линиям дорог
-    g.strokeStyle = 'rgba(230,230,230,0.75)';
-    g.lineWidth = 2;
-    g.setLineDash([14, 18]);
-    for (let k = 0; k <= CELLS; k++) {
-      const L = px(-CITY_HALF + k * CELL);
-      g.beginPath(); g.moveTo(L, 0); g.lineTo(L, S); g.stroke();
-      g.beginPath(); g.moveTo(0, L); g.lineTo(S, L); g.stroke();
-    }
+    drawCityMap(c.getContext('2d'), S, this, { rand: rnd }); // общая рисовка города (см. mapdata.js)
 
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -741,6 +705,38 @@ export class World {
     bar(65, -125, true);
     bar(-310, 190, false);
     bar(430, -430, true);
+
+    // указатели маршрутов: доска с canvas-текстурой у спавна и стрелка к обби.
+    // Коллайдера нет — указатель не должен мешать маршруту; стойки только визуальные.
+    const sign = (x, z, yaw, lines, w, h, cw, ch) => {
+      const c = document.createElement('canvas');
+      c.width = cw; c.height = ch;
+      const g = c.getContext('2d');
+      g.fillStyle = '#161c24';
+      g.fillRect(0, 0, cw, ch);
+      g.strokeStyle = '#ffc53d';
+      g.lineWidth = 6;
+      g.strokeRect(3, 3, cw - 6, ch - 6);
+      g.fillStyle = '#eef3f8';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      const fs = Math.min(34, (ch / lines.length) * 0.78);
+      g.font = `bold ${fs}px sans-serif`;
+      lines.forEach((t, i) => g.fillText(t, cw / 2, ch * (i + 0.5) / lines.length));
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshLambertMaterial({ map: tex }));
+      m.position.set(x, 2.6, z);
+      m.rotation.y = yaw; // 0 — лицом на +Z, к спавну (190, 250)
+      this.group.add(m);
+      for (const sx of [-w / 2 + 0.3, w / 2 - 0.3]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.6, 0.12), this._roofMat);
+        leg.position.set(x + Math.cos(yaw) * sx, 1.3, z - Math.sin(yaw) * sx);
+        this.group.add(leg);
+      }
+    };
+    sign(190, 243.5, 0, ['1 КУРС', '2 КРЫШИ — старт здесь', '3 ОББИ → (скоро)'], 6, 1.6, 512, 128);
+    sign(238, 190, -Math.PI / 2, ['→ ОББИ'], 2.4, 1.2, 256, 128); // у восточного края площади
 
 
     // маршрут курса: чекпоинты для обучения и тайм-атака

@@ -18,7 +18,7 @@
 //  I13 мир детерминирован (тот же сид → тот же набор коллайдеров)
 //  I14 (предупреждение) декор не пересекает точку маршрута/стойку/приземление зипа
 
-const fakeCtx = () => ({ fillStyle: '', strokeStyle: '', lineWidth: 0, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, setLineDash() {} });
+const fakeCtx = () => ({ fillStyle: '', strokeStyle: '', lineWidth: 0, font: '', textAlign: '', textBaseline: '', fillRect() {}, strokeRect() {}, clearRect() {}, fillText() {}, measureText: () => ({ width: 0 }), beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, arc() {}, fill() {}, stroke() {}, setLineDash() {}, save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, drawImage() {} });
 globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => fakeCtx() }) };
 const { World, setSeed } = await import('../src/world.js');
 

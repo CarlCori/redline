@@ -4,6 +4,10 @@ import { readFileSync } from 'node:fs';
 const fakeCtx = () => ({
   fillStyle: '', strokeStyle: '', lineWidth: 0,
   fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, setLineDash() {},
+  fillText() {}, measureText: () => ({ width: 0 }), strokeRect() {}, fill() {}, arc() {},
+  closePath() {}, quadraticCurveTo() {}, roundRect() {},
+  save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, clearRect() {}, drawImage() {},
+  fillStyle: '', font: '', textAlign: '', textBaseline: '', globalAlpha: 1,
 });
 const fakeCanvas = () => ({ width: 0, height: 0, getContext: () => fakeCtx() });
 globalThis.document = { createElement: () => fakeCanvas() };
@@ -1257,6 +1261,24 @@ const P = await import('../src/protocol.js');
   check('кнопка «Курс» возвращает на курс', courseStart.route === 'course' && w2.cpIndex === 0 && Math.hypot(courseStart.x - 150, courseStart.z - 200) < 0.5, JSON.stringify(courseStart));
   check('смена маршрута снимает финиш', sess.finished === false && sess.runOn === false, `${sess.finished}/${sess.runOn}`);
   check('старт крыш отличается от старта курса', Math.hypot(roofsStart.x - courseStart.x, roofsStart.z - courseStart.z) > 1, `${roofsStart.x.toFixed(0)},${roofsStart.z.toFixed(0)} vs ${courseStart.x.toFixed(0)},${courseStart.z.toFixed(0)}`);
+}
+
+// 47) миникарта: проекция мир→канвас и рисование без браузера
+{
+  const { project, createMinimap } = await import('../src/minimap.js');
+  const right = project(130, 0, 0, 0, 168);   // восток на 130 м → правый край
+  const up = project(0, -130, 0, 0, 168);     // север → верхний край
+  check('миникарта: восток — правый край, север — верх', Math.abs(right.mx - 168) < 0.01 && Math.abs(right.my - 84) < 0.01 && Math.abs(up.mx - 84) < 0.01 && Math.abs(up.my - 0) < 0.01, JSON.stringify(right) + ' ' + JSON.stringify(up));
+  const center = project(0, 0, 0, 0, 168);
+  check('миникарта: игрок в центре', center.mx === 84 && center.my === 84, `${center.mx},${center.my}`);
+  let threw = '';
+  try {
+    const w = new World().build();
+    w.setRoute('roofs');
+    const mm = createMinimap(w, { width: 168, height: 168, getContext: () => fakeCtx() });
+    mm.draw({ pos: { x: 190, y: 0, z: 200 }, yaw: 1.2 }, { world: w, cpIndex: 0 }, { others: new Map() }, 'roofs · 12345');
+  } catch (e) { threw = String(e && e.message || e); }
+  check('миникарта: рисуется без исключений', threw === '', threw);
 }
 
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
