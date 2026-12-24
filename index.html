@@ -63,9 +63,16 @@
     #finishTitle { font-size: 24px; font-weight: 700; color: #ffd27f; margin-bottom: 8px; }
     #finishBody { font-size: 15px; color: #dbe6f0; line-height: 1.6; white-space: pre-line; }
     .finHint { margin-top: 10px; font-size: 12px; color: #8fa2b4; }
+    #finActions { margin-top: 12px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+    #finActions button { font: inherit; font-size: 13px; color: #dbe6f0; background: #16202b;
+      border: 1px solid #3a4c5e; border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+    #finActions button:hover { background: #1f2c3a; border-color: #4d6478; }
+    #finActions button:active { transform: translateY(1px); }
     #mute { position: absolute; right: 16px; top: 16px; font-size: 13px; color: #ffd27f; text-shadow: 0 1px 3px #000; }
     #nav { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); text-align: center; color: #ffc53d; font-weight: 600; }
-    #arrow { font-size: 26px; display: inline-block; transition: transform 0.08s linear; }
+    #arrow { display: inline-block; line-height: 0; transform-origin: 50% 50%; transition: transform 0.08s linear; }
+    #minimap { position: absolute; right: 16px; top: 84px; width: 168px; height: 168px;
+      border: 1px solid #2b3a4a; border-radius: 12px; opacity: 0.88; background: #22262c; }
     #navText { font-size: 13px; opacity: 0.85; }
     .devNote { margin-top: 8px; font-size: 11.5px; color: #8fa2b4; }
     @media (max-width: 700px), (max-height: 560px) {
@@ -75,7 +82,8 @@
       #controls { display: none; }
       #left { width: 118px; gap: 6px; }
       #state { font-size: 15px; } #speed { font-size: 12px; }
-      #nav { top: 78px; } #arrow { font-size: 20px; }
+      #nav { top: 78px; } #arrow svg { width: 12px; height: 22px; }
+      #minimap { width: 110px; height: 110px; top: 70px; right: 12px; }
       #cpHint { top: 126px; font-size: 13px; }
       #timer { font-size: 20px; top: 38px; }
       #energyWrap { width: 100px; }
@@ -85,6 +93,9 @@
       line-height: 1.55; text-shadow: 0 1px 2px rgba(0,0,0,0.7);
     }
     #controls b { color: #ffd27f; }
+    #toast { position: absolute; left: 50%; bottom: 18%; transform: translateX(-50%);
+      background: rgba(8,12,18,0.9); border: 1px solid #3a4c5e; border-radius: 8px;
+      padding: 8px 14px; font-size: 13px; color: #dbe6f0; }
   </style>
 </head>
 <body>
@@ -104,21 +115,31 @@
     </div>
     <div id="split" class="hidden"></div>
     <div id="timer" class="hidden">0:00.0</div>
-    <div id="finish" class="hidden"><div id="finishTitle"></div><div id="finishBody"></div><div class="finHint">R — заново · 1 курс · 2 крыши</div></div>
+    <div id="finish" class="hidden"><div id="finishTitle"></div><div id="finishBody"></div>
+      <div id="finActions">
+        <button data-act="again">R — ещё раз</button>
+        <button data-act="course">1 — Курс</button>
+        <button data-act="roofs">2 — Крыши</button>
+        <button data-act="obby">3 — Обби</button>
+      </div>
+      <div class="finHint">Свободно: нажми R и бегай — таймер стартует только на старте маршрута</div></div>
     <div id="mute" class="hidden">ЗВУК ВЫКЛ (M)</div>
-    <div id="nav" class="hidden"><div id="arrow">▲</div><div id="navText"></div></div>
+    <div id="nav" class="hidden"><div id="arrow"><svg width="16" height="30" viewBox="0 0 16 30" aria-hidden="true"><path d="M8 0 L16 30 L8 22 L0 30 Z" fill="#ffc53d"/></svg></div><div id="navText"></div></div>
     <div id="hint" class="hidden"></div>
     <div id="cpHint" class="hidden"></div>
+    <canvas id="minimap" class="hidden" width="168" height="168"></canvas>
+    <div id="toast" class="hidden"></div>
     <div id="controls">
       <b>WASD</b> движение · <b>мышь</b> обзор · <b>Shift</b> ускорение · <b>Space</b> прыжок / отрыв от стены / спрыгнуть с уступа<br>
       <b>W в стену</b> забег по стене · <b>W на стене</b> подъём вверх · <b>автомат</b> цепляние за уступ при падении · <b>W</b> подтягивание<br>
-      <b>автомат</b> прыжок через препятствие на бегу · <b>C</b> подкат · <b>E</b> зиплайн · <b>W</b> у трубы — лезть вверх · <b>M</b> звук · <b>R</b> респавн на курс · <b>T</b> случайная точка города
+      <b>автомат</b> прыжок через препятствие на бегу · <b>C</b> подкат · <b>E</b> зиплайн · <b>W</b> у трубы — лезть вверх · <b>M</b> звук · <b>R</b> респавн на курс · <b>T</b> случайная точка города<br>
+      маршруты: <b>1</b> курс · <b>2</b> крыши · <b>3</b> обби (скоро) · указатели на площади и у восточного края
     </div>
   </div>
   <div id="overlay">
     <h1>REDLINE</h1>
     <div class="sub">Паркур по городу 2×2 км — стены, уступы, зиплайны, небоскрёбы</div>
-    <div class="goal">Цель: пройти чекпоинты маршрута быстрее лучшего времени — <b>1</b> курс, <b>2</b> крыши</div>
+    <div class="goal">Цель: пройти чекпоинты маршрута быстрее лучшего времени — <b>1</b> курс, <b>2</b> крыши, <b>3</b> обби (скоро)</div>
     <details id="keysBox" class="keysBox">
     <summary>Управление</summary>
     <div class="keys">

@@ -73,6 +73,8 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
   const energyFill = el('energyFill');
   const hintEl = el('hint');
   const cpHintEl = el('cpHint');
+  const toastEl = el('toast');
+  const finActions = el('finActions');
   const muteEl = el('mute');
   const timerEl = el('timer');
   const finishEl = el('finish');
@@ -126,6 +128,28 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
       copyLink.textContent = 'Ссылка скопирована';
       try { await navigator.clipboard.writeText(u.toString()); } catch { window.prompt('Ссылка:', u.toString()); }
       setTimeout(() => { copyLink.textContent = 'Скопировать ссылку'; }, 2500);
+    });
+  }
+
+  // тост на 2.5 с — короткие сообщения (например «обби скоро»)
+  let toastT = 0;
+  function toast(text, ms = 2500) {
+    toastEl.textContent = text;
+    toastEl.classList.remove('hidden');
+    toastT = ms / 1000;
+  }
+
+  // кнопки финиш-меню: ещё раз / курс / крыши / обби (обби — в следующем спринте)
+  function bindFinActions() {
+    if (!finActions) return;
+    finActions.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-act]');
+      if (!btn) return;
+      e.stopPropagation();
+      const act = btn.dataset.act;
+      if (act === 'again') restart();
+      else if (act === 'course' || act === 'roofs') session.setRoute(act);
+      else if (act === 'obby') toast('Обби — в следующем спринте');
     });
   }
 
@@ -233,6 +257,7 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     timerEl.textContent = fmt(session.runT);
     timerEl.classList.toggle('hidden', session.finished || (!session.runOn && session.runT === 0));
     if (session.splitT <= 0) splitEl.classList.add('hidden');
+    if (toastT > 0) { toastT -= dt; if (toastT <= 0) toastEl.classList.add('hidden'); }
 
     stateEl.textContent = stateText({ finished: session.finished, paused, player });
     const spd = Math.max(player.vel.length(), player.state === 'wall' && player.wall ? player.wall.s : 0);
@@ -270,7 +295,7 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
   return {
     overlay, finishEl, splitEl, timerEl, stateEl, speedEl, energyFill, hintEl, cpHintEl, muteEl, nickInput, roomInfo,
     isMuted: () => muted, setMuted, toggleMute, updateRoom, updateRecLink, updateMyRuns,
-    bindNick, bindCopyLink, bindOverlay, initOpts, applyOpts,
+    toast, bindFinActions, bindNick, bindCopyLink, bindOverlay, initOpts, applyOpts,
     showSplit, showFinish, renderFinish, hideRunUI, restart, updateHud, updateFps, resetRecords,
     get lastFinish() { return lastFinish; },
   };

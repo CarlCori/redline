@@ -421,22 +421,24 @@ export class Player {
   _wall(dt, input, wish) {
     const w = this.wall;
     const n = tmp.set(w.nx, 0, w.nz);
+    const climbing = wish.dot(n) < -0.2; // бежим вверх по стене
 
     // завершение подъёма: ноги над верхом стены — замах на крышу
-    if (wish.dot(n) < -0.2 && this.pos.y + 0.2 >= w.c.top) {
+    if (climbing && this.pos.y + 0.2 >= w.c.top) {
       this._mountTop();
       return;
     }
 
     if (!this._wallNear()) { this._detachWall(0.12); return; }
 
-    const climbing = wish.dot(n) < -0.2;
     this.energy -= (climbing ? CFG.wallUpDrain : CFG.wallDrain) * dt;
     if (this.energy <= 0) { this.energy = 0; this._detachWall(0.45); return; }
 
-    // постепенное замедление
-    w.s *= Math.max(0, 1 - 0.5 * dt);
-    if (w.s < CFG.wallMinSpeed) { this._detachWall(0.3); return; }
+    // подъём гасит боковой снос (иначе уезжаешь вдоль стены и слетаешь с угла);
+    // отрыв по w.s — только не при подъёме: поднимаемся ровно до потолка энергии
+    if (climbing) { w.s *= Math.max(0, 1 - 2.5 * dt); if (w.s < 0.4) w.s = 0.4; }
+    else w.s *= Math.max(0, 1 - 0.5 * dt);
+    if (!climbing && w.s < CFG.wallMinSpeed) { this._detachWall(0.3); return; }
 
     // направление вдоль стены
     const tan = wish.clone();
@@ -453,7 +455,8 @@ export class Player {
     this._moveAndCollide(dt);
 
     if (this.grounded) { this.state = 'ground'; this.wall = null; return; }
-    if (this._tryLedgeGrab()) return;
+    // за уступы при подъёме не цепляемся — выше уже ждёт mountTop
+    if (!climbing && this._tryLedgeGrab()) return;
     if (!this._wallNear()) this._detachWall(0.12);
   }
 
@@ -834,6 +837,8 @@ export class Player {
       Math.max(this.pos.x + R2, this.pos.x + dx + R2), this.pos.z + R2
     )) {
       if (this.state === 'vault' && this.vault && c === this.vault.c) continue;
+      // подъём по стене проходит карнизы и отливы — иначе бьёт по голове на 6 м
+      if (this.state === 'wall' && this.vel.y > 0.1 && c.t === 'b' && c.top - c.bottom < 0.7) continue;
       if (c.t === 'p') {
         const surf = this._roofSurface(c);
         if (this.pos.y >= surf - 0.35) continue;            // стоим на скате
@@ -904,6 +909,8 @@ export class Player {
       this.pos.x + R2, Math.max(this.pos.z + R2, this.pos.z + dz + R2)
     )) {
       if (this.state === 'vault' && this.vault && c === this.vault.c) continue;
+      // подъём по стене проходит карнизы и отливы — иначе бьёт по голове на 6 м
+      if (this.state === 'wall' && this.vel.y > 0.1 && c.t === 'b' && c.top - c.bottom < 0.7) continue;
       if (c.t === 'p') {
         const surf = this._roofSurface(c);
         if (this.pos.y >= surf - 0.35) continue;            // стоим на скате
@@ -957,6 +964,7 @@ export class Player {
       )) {
         if (this.state === 'vault' && this.vault && c === this.vault.c) continue;
         if (this.state === 'climb' && c.t === 'b' && c.top - c.bottom < 0.7) continue;
+        if (this.state === 'wall' && this.vel.y > 0.1 && c.t === 'b' && c.top - c.bottom < 0.7) continue;
         if (c.t === 'p') {
           if (!this._overlapXZ(c, 0.2)) continue;
           const surf = this._roofSurface(c);
@@ -985,6 +993,7 @@ export class Player {
       )) {
         if (this.state === 'vault' && this.vault && c === this.vault.c) continue;
         if (this.state === 'climb' && c.t === 'b' && c.top - c.bottom < 0.7) continue;
+        if (this.state === 'wall' && this.vel.y > 0.1 && c.t === 'b' && c.top - c.bottom < 0.7) continue;
         if (!(this.pos.y + this.height > c.bottom && this.pos.y < c.top)) continue;
         if (!this._overlapXZ(c)) continue;
         if (prevY + this.height <= c.bottom + 0.001) {

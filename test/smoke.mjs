@@ -649,22 +649,59 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
 }
 
 
-// C.6) крыши маршрута достижимы: труба до верха, зип или переход с соседней крыши
+// честная достижимость кровель: не верим world._roofReach, строим граф сами
+// (труба от земли → прилёт зипа → переход кровля-кровля |Δh| <= 1.6, зазор <= 2.5 м)
+function honestReach(w) {
+  const roofs = w.colliders.filter((c) => c.t === 'b' && c.roof);
+  const pipes = w.colliders.filter((c) => c.t === 'l' && c.bottom < 1);
+  const nodes = roofs.map((c) => ({
+    c, x0: c.minX, x1: c.maxX, z0: c.minZ, z1: c.maxZ, top: c.top,
+    ok: pipes.some((p) => p.top >= c.top - 0.8 && p.x > c.minX - 1.5 && p.x < c.maxX + 1.5 && p.z > c.minZ - 1.5 && p.z < c.maxZ + 1.5),
+    why: 'труба',
+  }));
+  const at = (x, z, y) => nodes.find((n) => x >= n.x0 - 0.6 && x <= n.x1 + 0.6 && z >= n.z0 - 0.6 && z <= n.z1 + 0.6 && Math.abs(y - n.top) < 3);
+  const zipE = [];
+  for (const z of w.ziplines) {
+    if (z.course) continue;
+    const A = at(z.aIn.x, z.aIn.z, z.aTop), B = at(z.bIn.x, z.bIn.z, z.bTop);
+    if (A && B && A !== B) zipE.push([A, B]);
+  }
+  const sorted = nodes.slice().sort((a, b) => a.top - b.top);
+  const walk = [];
+  for (let i = 0; i < sorted.length; i++) {
+    for (let j = i + 1; j < sorted.length && sorted[j].top - sorted[i].top <= 1.6; j++) {
+      const a = sorted[i], b = sorted[j];
+      if (a.x0 <= b.x1 + 2.5 && b.x0 <= a.x1 + 2.5 && a.z0 <= b.z1 + 2.5 && b.z0 <= a.z1 + 2.5) walk.push([a, b]);
+    }
+  }
+  for (let r = 0; r < 12; r++) {
+    let mv = false;
+    for (const [A, B] of zipE) if (A.ok && !B.ok) { B.ok = true; B.why = `зип с ${A.top.toFixed(0)} м`; mv = true; }
+    for (const [a, b] of walk) {
+      if (a.ok && !b.ok) { b.ok = true; b.why = `кровля ${a.top.toFixed(0)} м`; mv = true; }
+      if (b.ok && !a.ok) { a.ok = true; a.why = `кровля ${b.top.toFixed(0)} м`; mv = true; }
+    }
+    if (!mv) break;
+  }
+  return nodes;
+}
+
+// C.6) крыши маршрута честно достижимы: провераем честным графом, а не _roofReach
 {
   const bad = [];
-  for (const sd of [12345, 7, 4242, 99, 1]) {
+  for (const sd of [12345, 7, 4242, 99, 1, 2024]) {
     setSeed(sd);
     const w = new World().build();
     w.setRoute('roofs');
     const roofs = w.checkpoints.slice(1, -1); // без старта и финиша на площади
     if (roofs.length < 4) { bad.push(`${sd}: крыш ${roofs.length}`); continue; }
-    const reach = w._roofReach();
+    const nodes = honestReach(w);
     for (const cp of roofs) {
-      const r = reach.find((q) => Math.abs(q.cx - cp.x) < 0.6 && Math.abs(q.cz - cp.z) < 0.6);
-      if (!r || !r.ok) bad.push(`${sd}: крыша ${cp.y.toFixed(0)} недостижима`);
+      const n = nodes.find((q) => cp.x >= q.x0 - 0.6 && cp.x <= q.x1 + 0.6 && cp.z >= q.z0 - 0.6 && cp.z <= q.z1 + 0.6 && Math.abs(cp.y - q.top) < 3);
+      if (!n || !n.ok) bad.push(`${sd}: крыша ${cp.y.toFixed(0)} м (${n ? n.why : 'нет узла'})`);
     }
   }
-  check('крыши маршрута достижимы на 5 сидах', bad.length === 0, bad.slice(0, 3).join('; ') || '6 крыш на каждый сид');
+  check('крыши маршрута честно достижимы на 6 сидах', bad.length === 0, bad.slice(0, 3).join('; ') || '6 крыш на каждый сид');
 }
 
 // 33) глубокое проникновение откатывается: игрок не остаётся внутри здания (P3 #9)
@@ -1178,6 +1215,48 @@ const P = await import('../src/protocol.js');
     U.stateText({ finished: false, paused: true, player: {} }) === 'Пауза — кликни, чтобы продолжить' &&
     U.stateText({ finished: false, paused: false, player: { sliding: true } }) === 'ПОДКАТ' &&
     U.stateText({ finished: false, paused: false, player: { state: 'zip' } }) === U.STATE_NAMES.zip, '');
+}
+
+
+// ---- 45: вертикальный воллран (S1) — подъём проходит карнизы и отливы ----
+{
+  world.addBox(880, 900, 940, 906, 30, 0, 'concrete');  // башня 60×6, 30 м
+  world.addBox(878, 898, 942, 908, 6, 5.8, 'concrete'); // карниз на 6 м (тонкая плита, как у зданий)
+  world._buildGrid();
+  const v = new Player(world, makeInput());
+  v.pos.set(902.5, 0.05, 899.45); v.state = 'ground'; v.grounded = true;
+  v.energy = CFG.wallMax; v.yaw = Math.PI; v.vel.set(7, 0, 5); // заход по диагонали в стену
+  let entered = false, hung = false, maxY = 0;
+  for (let i = 0; i < 360; i++) {
+    v.update(1 / 60, makeInput({ KeyW: true, ShiftLeft: true }));
+    if (v.state === 'wall') entered = true;
+    if (v.state === 'hang') hung = true;
+    maxY = Math.max(maxY, v.pos.y);
+  }
+  check('вертикальный воллран: вошёл в стену', entered, `state=${v.state}`);
+  check('вертикальный воллран: подъём ≥ 12 м за один заход', maxY >= 12, `maxY=${maxY.toFixed(1)}`);
+  check('вертикальный воллран: не цепляется за карниз', !hung, `hung=${hung}`);
+}
+
+
+// ---- 46: финиш-меню — смена маршрута кнопкой (S1) ----
+{
+  const html = readFileSync('index.html', 'utf8');
+  const acts = [...html.matchAll(/data-act="([a-z]+)"/g)].map((m) => m[1]);
+  check('финиш-меню: 4 кнопки', acts.join(',') === 'again,course,roofs,obby', acts.join(','));
+
+  const { Session } = await import('../src/session.js');
+  const w2 = new World().build();
+  const p2 = new Player(w2);
+  const sess = new Session({ world: w2, player: p2, best: {} });
+  sess.setRoute('roofs');
+  const roofsStart = { x: p2.pos.x, z: p2.pos.z, route: sess.route };
+  sess.setRoute('course');
+  const courseStart = { x: p2.pos.x, z: p2.pos.z, route: sess.route };
+  check('кнопка «Крыши» ставит маршрут и старт', roofsStart.route === 'roofs' && w2.cpIndex === 0 && Math.hypot(roofsStart.x - 190, roofsStart.z - 200) < 0.5, JSON.stringify(roofsStart));
+  check('кнопка «Курс» возвращает на курс', courseStart.route === 'course' && w2.cpIndex === 0 && Math.hypot(courseStart.x - 150, courseStart.z - 200) < 0.5, JSON.stringify(courseStart));
+  check('смена маршрута снимает финиш', sess.finished === false && sess.runOn === false, `${sess.finished}/${sess.runOn}`);
+  check('старт крыш отличается от старта курса', Math.hypot(roofsStart.x - courseStart.x, roofsStart.z - courseStart.z) > 1, `${roofsStart.x.toFixed(0)},${roofsStart.z.toFixed(0)} vs ${courseStart.x.toFixed(0)},${courseStart.z.toFixed(0)}`);
 }
 
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);

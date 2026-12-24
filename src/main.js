@@ -113,6 +113,7 @@ ui.updateRoom();
 ui.updateRecLink();
 ui.bindNick(myName);
 ui.bindCopyLink();
+ui.bindFinActions();
 ui.bindOverlay();
 ui.initOpts();
 
@@ -120,6 +121,7 @@ window.addEventListener('keydown', (e) => {
   if (e.target && e.target.tagName === 'INPUT') return; // печатаем ник — не играем
   if (e.code === 'Enter' && session.finished) { ui.restart(); return; }
   if (e.code === 'KeyM') ui.toggleMute();
+  if (e.code === 'Digit3') ui.toast('Обби — в следующем спринте');
 });
 
 window.addEventListener('resize', () => rig.resize());
