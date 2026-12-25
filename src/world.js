@@ -107,6 +107,8 @@ export class World {
     this._plats = [];     // площадки пожарок (визуал — решётка)
     this._rails = [];     // поручни: только вид, без коллайдеров
     this.escapes = [];    // метаданные пожарок — для тестов
+    this._roofs = [];     // кровли: для выбора горки
+    this.slides = [];     // горки-скаты — метаданные для тестов
     this._trunks = [];
     this._canopies = [];
     this._tallBuildings = [];
@@ -142,10 +144,11 @@ export class World {
     this._mergeBuildings();
     this._mergeStatic();
     this._buildRoutes();
-    this._fireEscapes();       // нужны точки roofRoute — после _buildRoutes()
+    this._fireEscapes();
+    this._slides();       // нужны точки roofRoute — после _buildRoutes()
     this._buildGrid();         // сетка запросов — после всех коллайдеров
     this._instancingEscapes();
-    return this;
+    this._instancingSlides();
     return this;
   }
 
@@ -206,10 +209,12 @@ export class World {
   // труба или лестница на стене: по ней можно забраться на крышу
   addClimber(x, z, bottom, top, ladder = false) {
     const r = 0.34;
-    this.colliders.push({
+    const c = {
       t: 'l', x, z, r, bottom, top, surf: 'metal',
       minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r,
-    });
+    };
+    this.colliders.push(c);
+    return c;
     if (ladder) {
       const g = new THREE.BoxGeometry(0.5, top - bottom, 0.1);
       const uv = g.attributes.uv;
@@ -406,7 +411,8 @@ export class World {
     if (h > 35) {
       this._tallBuildings.push({ x, z, top: h, hw: w / 2, hd: d / 2 });
     }
-    if (h >= 28 && h <= 96) this._escCands.push({ x, z, w, d, h }); // 9-32 этажа
+    if (h >= 28 && h <= 96) this._escCands.push({ x, z, w, d, h });
+    this._roofs.push({ x, z, hw: w / 2, hd: d / 2, top: h, w, d }); // 9-32 этажа
     if (h >= 6) {
       this._zipAnchors.push({ x, z, top: h, hw: w / 2, hd: d / 2 });
     }
@@ -1159,6 +1165,203 @@ export class World {
   }
 
   // площадки пожарок (решётка) и поручни — два инстанс-меша на весь город
+  // ---------- S3.2: горки-скаты ----------
+  // полосатая текстура «скользкая горка» — canvas, без файлов
+  _slideMat() {
+    if (this._slideMatCache) return this._slideMatCache;
+    const cv = document.createElement('canvas');
+    cv.width = 64; cv.height = 64;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#e0b400'; g.fillRect(0, 0, 64, 64);
+    g.strokeStyle = '#1c1c1c'; g.lineWidth = 9;
+    for (let i = -64; i < 128; i += 22) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 64, 64); g.stroke(); }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 10);
+    this._slideMatCache = new THREE.MeshLambertMaterial({ map: tex });
+    return this._slideMatCache;
+  }
+
+  // самая длинная свободная полоса от края крыши вдоль стороны (шаг 5 м)
+  _freeLen(r, ax, s) {
+    const half = ax === 'x' ? r.hw : r.hd;
+    const edge = ax === 'x' ? r.x + s * half : r.z + s * half;
+    let len = 0;
+    for (let L = 5; L <= 95; L += 5) {
+      const far = edge + s * L;
+      const lo = Math.min(edge, far), hi = Math.max(edge, far);
+      const px0 = ax === 'x' ? lo : r.x - 1.85, px1 = ax === 'x' ? hi : r.x + 1.85;
+      const pz0 = ax === 'x' ? r.z - 1.85 : lo, pz1 = ax === 'x' ? r.z + 1.85 : hi;
+      let bad = false;
+      for (const q of this._roofs) {
+        if (q === r) continue;
+        if (!(px0 < q.x + q.hw && px1 > q.x - q.hw && pz0 < q.z + q.hd && pz1 > q.z - q.hd)) continue;
+        if (Math.abs(q.x - r.x) < r.hw + q.hw && Math.abs(q.z - r.z) < r.hd + q.hd) continue; // тот же дом
+        bad = true; break;
+      }
+      if (!bad) {
+        for (const q of this._escCands) {
+          if (px0 < q.x + q.w / 2 + 0.6 && px1 > q.x - q.w / 2 - 0.6 && pz0 < q.z + q.d / 2 + 0.6 && pz1 > q.z - q.d / 2 - 0.6) { bad = true; break; }
+        }
+      }
+      if (bad) break;
+      len = L;
+    }
+    return len;
+  }
+
+  // горка: 60-90 м, уклон 0.3-0.5, верх на кровле, низ на улице + выкат 6 м
+  _makeSlide(r, side) {
+    const [ax, s] = side;
+    const fl = this._freeLen(r, ax, s);
+    if (fl < 60) return false;
+    const L = Math.min(90, Math.max(60, Math.round(r.top / 0.45 / 5) * 5), Math.floor(fl / 5) * 5);
+    if (L < 60) return false;
+    const half = ax === 'x' ? r.hw : r.hd;
+    const edge = ax === 'x' ? r.x + s * half : r.z + s * half;
+    const far = edge + s * L;
+    const lo = Math.min(edge, far), hi = Math.max(edge, far);
+    {   // выкат должен быть чистым, иначе пробуем другую сторону
+      const fe = far + s * 6;
+      const a0 = ax === 'z' ? r.x - 1.85 : Math.min(far, fe), a1 = ax === 'z' ? r.x + 1.85 : Math.max(far, fe);
+      const b0 = ax === 'z' ? Math.min(far, fe) : r.z - 1.85, b1 = ax === 'z' ? Math.max(far, fe) : r.z + 1.85;
+      let dirty = false;
+      for (const c of this._slideBad) if (a0 < c.maxX && a1 > c.minX && b0 < c.maxZ && b1 > c.minZ) { dirty = true; break; }
+      if (dirty) return false;
+    }
+    const up = s > 0 ? r.top : 0.2, dn = s > 0 ? 0.2 : r.top;   // y0 привязан к min-координате
+    const c = ax === 'z'
+      ? this.addRamp(r.x - 1.5, lo, r.x + 1.5, hi, up, dn, 'z', 'asphalt')
+      : this.addRamp(lo, r.z - 1.5, hi, r.z + 1.5, up, dn, 'x', 'asphalt');
+    c.slide = this.slides.length;
+    // носок: ровная площадка 3x2 на краю крыши (ровный вход на горку)
+    const n0 = edge - s * 2, n1 = edge;
+    this.addBox(ax === 'z' ? r.x - 1.5 : Math.min(n0, n1), ax === 'z' ? Math.min(n0, n1) : r.z - 1.5,
+      ax === 'z' ? r.x + 1.5 : Math.max(n0, n1), ax === 'z' ? Math.max(n0, n1) : r.z + 1.5,
+      r.top + 0.05, r.top - 0.25, 'concrete').slide = this.slides.length;
+    const farEnd = far + s * 6;                 // плоский выкат 6 м у подножия
+    const vlo = Math.min(far, farEnd), vhi = Math.max(far, farEnd);
+    this.addBox(ax === 'z' ? r.x - 1.5 : vlo, ax === 'z' ? vlo : r.z - 1.5,
+      ax === 'z' ? r.x + 1.5 : vhi, ax === 'z' ? vhi : r.z + 1.5, 0.2, 0, 'asphalt').slide = this.slides.length;
+    // боковые бортики — коллайдеры сегментами, чтобы игрок не слетал с трассы
+    const segs = Math.ceil(L / 15), seg = L / segs;
+    for (let i = 0; i < segs; i++) {
+      const t0 = i * seg, t1 = (i + 1) * seg;
+      const c0 = edge + s * t0, c1 = edge + s * t1;
+      const y0 = up + (dn - up) * (t0 / L), y1 = up + (dn - up) * (t1 / L);
+      const h = Math.max(y0, y1) + 0.35;
+      const s0 = Math.min(c0, c1), s1 = Math.max(c0, c1);
+      for (const side2 of [-1, 1]) {
+        const a0 = ax === 'z' ? r.x + side2 * 1.5 : s0;
+        const a1 = ax === 'z' ? r.x + side2 * 1.5 + side2 * 0.35 : s1;
+        const b0 = ax === 'z' ? s0 : r.z + side2 * 1.5;
+        const b1 = ax === 'z' ? s1 : r.z + side2 * 1.5 + side2 * 0.35;
+        this.addBox(Math.min(a0, a1), Math.min(b0, b1), Math.max(a0, a1), Math.max(b0, b1), h, 0, 'metal').slide = this.slides.length;
+      }
+    }
+    // доступ на кровлю: лестница-труба на противоположной стороне (если своей не было)
+    const climbs = [...this.colliders].filter((q) => q.t === 'l');
+    const hasClimb = climbs.some((q) => Math.abs(q.top - r.top) < 0.6
+      && q.x > r.x - r.hw - 2 && q.x < r.x + r.hw + 2 && q.z > r.z - r.hd - 2 && q.z < r.z + r.hd + 2);
+    if (!hasClimb) {
+      const oax = ax === 'z' ? 'x' : 'z', os = -s;
+      const ohalf = oax === 'x' ? r.hw : r.hd;
+      const lx = oax === 'x' ? r.x + os * (ohalf - 0.25) : r.x;
+      const lz = oax === 'x' ? r.z : r.z + os * (ohalf - 0.25);
+      this.addClimber(lx, lz, 0, r.top, true).slide = this.slides.length;
+    }
+    this._slideSign(r, ax, s);
+    this.slides.push({ x: r.x, z: r.z, top: r.top, ax, s, lo, hi, far, L, up: r.top, dn: 0.2, w: r.w, d: r.d });
+    return true;
+  }
+
+  // указатель на кровле: «ГОРКА →» (canvas-доска, коллайдера нет)
+  _slideSign(r, ax, s) {
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 128;
+    const g = c.getContext('2d');
+    g.fillStyle = '#161c24'; g.fillRect(0, 0, 256, 128);
+    g.strokeStyle = '#ffc53d'; g.lineWidth = 6; g.strokeRect(3, 3, 250, 122);
+    g.fillStyle = '#eef3f8'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = 'bold 40px sans-serif';
+    g.fillText(ax === 'z' ? (s > 0 ? 'ГОРКА +Z ↓' : 'ГОРКА -Z ↓') : (s > 0 ? 'ГОРКА +X ↓' : 'ГОРКА -X ↓'), 128, 64);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const yaw = ax === 'z' ? (s > 0 ? Math.PI : 0) : (s > 0 ? -Math.PI / 2 : Math.PI / 2);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.3), new THREE.MeshLambertMaterial({ map: tex }));
+    m.position.set(r.x, r.top + 1.5, r.z);
+    m.rotation.y = yaw;
+    this.group.add(m);
+    for (const sx of [-1.0, 1.0]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.5, 0.12), this._roofMat);
+      leg.position.set(r.x + Math.cos(yaw) * sx, r.top + 0.75, r.z - Math.sin(yaw) * sx);
+      this.group.add(leg);
+    }
+  }
+
+  // 3 горки у площади: крыши 18-32 м, кольцо 80-320 м, по одной на сектор
+  _slides() {
+    const cx = 190, cz = 200;
+    // препятствия у подножия: всё, что стоит на земле и выше 1 м
+    this._slideBad = [...this.colliders].filter((c) => c.t !== 'r' && c.top > 1.0 && c.bottom <= 8);
+    const cands = [];
+    for (const r of this._roofs) {
+      if (r.top < 18 || r.top > 32) continue;
+      const ox = r.x - cx, oz = r.z - cz, dist = Math.hypot(ox, oz);
+      if (dist < 80 || dist > 320) continue;
+      let fl = 0;
+      for (const [ax, s] of [['z', 1], ['z', -1], ['x', 1], ['x', -1]]) fl = Math.max(fl, this._freeLen(r, ax, s));
+      if (fl < 60) continue;
+      cands.push({ r, ox, oz, dist, fl });
+    }
+    const used = [];
+    const take = (r) => {
+      for (const side of [['z', 1], ['z', -1], ['x', 1], ['x', -1]]) if (this._makeSlide(r, side)) { used.push(r); return true; }
+      return false;
+    };
+    for (const [dz, dx] of [[-1, 0], [1, 0], [0, 1]]) {          // север, юг, восток
+      const list = cands.filter((c) => c.ox * dx + c.oz * dz >= 0.5 * c.dist)
+        .sort((a, b) => (b.fl - a.fl) || (a.dist - b.dist));
+      for (const c of list) { if (used.includes(c.r)) continue; if (take(c.r)) break; }
+    }
+    for (const c of [...cands].sort((a, b) => (b.fl - a.fl) || (a.dist - b.dist))) {
+      if (this.slides.length >= 3 || used.includes(c.r)) continue;
+      if (this.slides.some((q) => Math.hypot(q.x - c.r.x, q.z - c.r.z) < 90)) continue;
+      take(c.r);
+    }
+  }
+
+  _instancingSlides() {
+    const mat = this._slideMat();
+    const dark = new THREE.MeshLambertMaterial({ color: 0x23272b });
+    for (const s of this.slides) {
+      const ang = Math.atan((s.up - s.dn) / s.L);
+      const len = Math.hypot(s.L, s.up - s.dn);
+      const mid = (s.lo + s.hi) / 2;
+      const midY = (s.up + s.dn) / 2 + 0.12;
+      const tilt = s.s > 0 ? -ang : ang;
+      const ramp = new THREE.Mesh(s.ax === 'z' ? new THREE.BoxGeometry(3, 0.24, len) : new THREE.BoxGeometry(len, 0.24, 3), mat);
+      if (s.ax === 'z') { ramp.position.set(s.x, midY, mid); ramp.rotation.x = tilt; }
+      else { ramp.position.set(mid, midY, s.z); ramp.rotation.z = tilt; }
+      this.group.add(ramp);
+      for (const side of [-1, 1]) { // бортики 0.3 м — только вид
+        const b = new THREE.Mesh(s.ax === 'z' ? new THREE.BoxGeometry(0.3, 0.3, len) : new THREE.BoxGeometry(len, 0.3, 0.3), dark);
+        if (s.ax === 'z') { b.position.set(s.x + 1.5 * side, midY + 0.27, mid); b.rotation.x = tilt; }
+        else { b.position.set(mid, midY + 0.27, s.z + 1.5 * side); b.rotation.z = tilt; }
+        this.group.add(b);
+      }
+      const farC = s.s > 0 ? s.hi : s.lo;   // выкат у подножия
+      const vm = farC + s.s * 3;
+      const out = new THREE.Mesh(s.ax === 'z' ? new THREE.BoxGeometry(3, 0.2, 6) : new THREE.BoxGeometry(6, 0.2, 3), mat);
+      if (s.ax === 'z') out.position.set(s.x, 0.1, vm); else out.position.set(vm, 0.1, s.z);
+      this.group.add(out);
+      const nose = new THREE.Mesh(s.ax === 'z' ? new THREE.BoxGeometry(3, 0.06, 2) : new THREE.BoxGeometry(2, 0.06, 3), dark);
+      const nc = (s.s > 0 ? s.lo : s.hi) - s.s;   // носок на кровле, внутрь здания
+      if (s.ax === 'z') nose.position.set(s.x, s.top + 0.03, nc); else nose.position.set(nc, s.top + 0.03, s.z);
+      this.group.add(nose);
+    }
+  }
+
   _instancingEscapes() {
     if (!this._plats.length) return;
     const m = new THREE.Matrix4();

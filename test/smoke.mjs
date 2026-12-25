@@ -1550,6 +1550,66 @@ const P = await import('../src/protocol.js');
   }
 }
 
+// ---------- S3.2: горки-скаты ----------
+setSeed(12345);
+const w2 = new World().build();
+check('горки: 2-3 штуки', w2.slides.length >= 2 && w2.slides.length <= 3, `n=${w2.slides.length}`);
+let badTop = 0, badBot = 0, badSlope = 0, badLen = 0, badOut = 0, badClimb = 0;
+for (let i = 0; i < w2.slides.length; i++) {
+  const sl = w2.slides[i];
+  const c = [...w2.colliders].find((q) => q.t === 'r' && q.slide === i);
+  if (!c) { badTop++; continue; }
+  const len = Math.hypot(c.maxX - c.minX, c.maxZ - c.minZ);
+  if (len < 59 || len > 91) badLen++;
+  if (Math.abs(c.y1 - c.y0) / len > 0.6) badSlope++;
+  const hiY = sl.s > 0 ? c.y0 : c.y1, loY = sl.s > 0 ? c.y1 : c.y0;   // y0 привязан к min-координате
+  if (Math.abs(hiY - sl.top) >= 0.1) badTop++;
+  if (loY > 0.5) badBot++;
+  const out = [...w2.colliders].filter((q) => q.t === 'b' && q.slide === i && q.surf === 'asphalt' && q.top <= 0.3);
+  const outLen = out.length === 1 ? (sl.ax === 'z' ? out[0].maxZ - out[0].minZ : out[0].maxX - out[0].minX) : 0;
+  if (Math.abs(outLen - 6) > 0.2) badOut++;
+  const climb = [...w2.colliders].some((q) => q.t === 'l' && Math.abs(q.top - sl.top) < 0.6 &&
+    q.x > sl.x - sl.w / 2 - 2 && q.x < sl.x + sl.w / 2 + 2 && q.z > sl.z - sl.d / 2 - 2 && q.z < sl.z + sl.d / 2 + 2);
+  if (!climb) badClimb++;
+}
+check('горки: верх на кровле, низ на земле', badTop === 0 && badBot === 0, `top=${badTop} bot=${badBot}`);
+check('горки: длина 60-90 м', badLen === 0, `bad=${badLen}`);
+check('горки: уклон не выше 0.6', badSlope === 0, `bad=${badSlope}`);
+check('горки: выкат плоский 6 м', badOut === 0, `bad=${badOut}`);
+check('горки: доступ на кровлю (труба/лестница)', badClimb === 0, `bad=${badClimb}`);
+let cross = 0;
+for (const sl of w2.slides) {
+  for (let k = 0; k <= 4; k++) {
+    const t = sl.lo + (sl.hi - sl.lo) * k / 4;
+    const px = sl.ax === 'z' ? sl.x : t, pz = sl.ax === 'z' ? t : sl.z;
+    for (const q of w2.query(px, pz, 3.4, 3.4)) {
+      if (q.slide !== undefined) continue;
+      if (q.roof || (q.t !== 'r' && q.top > 0.5)) cross++;
+    }
+  }
+}
+check('горки: трасса не пересекает дома', cross === 0, `cross=${cross}`);
+// съезд с кровли: разгон под действием уклона
+const YAW = { 'z+': Math.PI, 'z-': 0, 'x+': -Math.PI / 2, 'x-': Math.PI / 2 };
+let worst = 99, reached = 0;
+for (let i = 0; i < w2.slides.length; i++) {
+  const sl = w2.slides[i];
+  const edge = sl.ax === 'z' ? (sl.s > 0 ? sl.z + sl.d / 2 : sl.z - sl.d / 2) : (sl.s > 0 ? sl.x + sl.w / 2 : sl.x - sl.w / 2);
+  const p = new Player(w2, makeInput({}));
+  p.pos.set(sl.ax === 'z' ? sl.x : edge + sl.s * 0.6, sl.top + 0.2, sl.ax === 'z' ? edge + sl.s * 0.6 : sl.z);
+  p.vel.set(0, 0, 0);
+  p.state = 'ground'; p.grounded = true; p.yaw = YAW[sl.ax + (sl.s > 0 ? '+' : '-')];
+  let vmax = 0;
+  for (let f = 0; f < 720; f++) {
+    p.update(1 / 60, makeInput({ KeyW: true, ShiftLeft: true }));
+    vmax = Math.max(vmax, p._horizLen());
+    if (p.grounded && p.pos.y <= 0.6) { reached++; break; }
+  }
+  worst = Math.min(worst, vmax);
+}
+check('горки: съезд с кровли разгоняет >= 18 м/с', worst >= 18 && reached === w2.slides.length,
+  `worst=${worst.toFixed(1)} reached=${reached}`);
+
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 

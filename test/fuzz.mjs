@@ -197,7 +197,7 @@ function checkSeed(seed) {
 
   // I12 — декор на кровлях стоит на кровле
   for (const c of C) {
-    if (c.t === 'b' && !c.roof && !c.obby && c.esc === undefined && c.bottom > 5 && c.maxX - c.minX <= 4 && c.maxZ - c.minZ <= 4) {
+    if (c.t === 'b' && !c.roof && !c.obby && c.esc === undefined && c.slide === undefined && c.bottom > 5 && c.maxX - c.minX <= 4 && c.maxZ - c.minZ <= 4) {
       const r = roofs.find((r) => c.minX >= r.minX - 0.01 && c.maxX <= r.maxX + 0.01 && c.minZ >= r.minZ - 0.01 && c.maxZ <= r.maxZ + 0.01 && Math.abs(r.top - c.bottom) < 0.05);
       if (r) st.props++; else add(seed, 'I12', `венткоробка (${c.minX.toFixed(1)},${c.minZ.toFixed(1)}) bottom=${c.bottom.toFixed(2)}: нет кровли под ней`);
     } else if (c.t === 'c' && c.r < 0.3 && c.bottom > 5) {
@@ -266,6 +266,31 @@ for (const v of warn) (warnBy[v.code] ||= []).push(v);
 console.log(`Сидов: ${st.seeds} (${START}..${START + N - 1}), ${(st.ms / 1000).toFixed(1)} с (${(st.ms / st.seeds).toFixed(0)} мс/город)`);
 console.log(`Проверено: коллайдеров ${st.colliders} (~${Math.round(st.colliders / st.seeds)}/город), кровель ${st.roofs}, башен-баков ${st.towers}, тросов ${st.zips}, декора ${st.props}, крыш маршрута ${st.routeRoofs}`);
 console.log(`Трос у своего края уходит под кровлю (визуально, не ошибка): ${st.ownDip} сэмплов`);
+// SL1-3: горки-скаты (S3.2)
+setSeed(12345);
+const wf = new World().build();
+for (let i = 0; i < wf.slides.length; i++) {
+  const sl = wf.slides[i];
+  const c = [...wf.colliders].find((q) => q.t === 'r' && q.slide === i);
+  if (!c) { viol.push(`SL3: горка ${i}: нет рампы`); continue; }
+  const len = Math.hypot(c.maxX - c.minX, c.maxZ - c.minZ);
+  if (len < 59 || len > 91) viol.push(`SL1: горка ${i}: длина ${len.toFixed(1)} вне 60-90`);
+  if (Math.abs(c.y1 - c.y0) / len > 0.6) viol.push(`SL2: горка ${i}: уклон ${(Math.abs(c.y1 - c.y0) / len).toFixed(2)} > 0.6`);
+  const hiY = sl.s > 0 ? c.y0 : c.y1;
+  const onRoof = Math.abs(hiY - sl.top) < 0.1 && wf._roofs.some((r) => Math.abs(r.top - sl.top) < 0.1 &&
+    Math.abs(r.x - sl.x) < r.hw + 1 && Math.abs(r.z - sl.z) < r.hd + 1);
+  if (!onRoof) viol.push(`SL3: горка ${i}: верх ${hiY.toFixed(2)} не на кровле (${sl.top})`);
+  // трасса не должна резать чужие дома и декор
+  for (let k = 0; k <= 8; k++) {
+    const t = sl.lo + (sl.hi - sl.lo) * k / 8;
+    const px = sl.ax === 'z' ? sl.x : t, pz = sl.ax === 'z' ? t : sl.z;
+    for (const q of wf.query(px, pz, 3.4, 3.4)) {
+      if (q.slide !== undefined || q.t === 'r') continue;
+      if (q.roof || (q.t !== 'b' && q.top > 0.5)) viol.push(`SL1: горка ${i}: помеха ${q.t} top=${q.top.toFixed(1)} на t=${k}`);
+    }
+  }
+}
+
 console.log(`\nОшибок: ${viol.length}; предупреждений: ${warn.length}`);
 const show = (list, head) => {
   if (!list.length) return;
