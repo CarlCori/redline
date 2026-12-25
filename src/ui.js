@@ -149,7 +149,7 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
       const act = btn.dataset.act;
       if (act === 'again') restart();
       else if (act === 'course' || act === 'roofs') session.setRoute(act);
-      else if (act === 'obby') toast('Обби — в следующем спринте');
+      else if (act === 'obby') session.setRoute('obby');
     });
   }
 

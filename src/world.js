@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { CITY_HALF, CELL, CELLS, drawCityMap } from './mapdata.js';
+import { CITY_HALF, CELL, CELLS, PLAZA_CELL, OBBY_CELL, drawCityMap } from './mapdata.js';
+import { OBBY, buildObby } from './obby.js';
 
 // ---------------------------------------------------------------------------
 // Город 2x2 км: кварталы 125 м (дорога 15 м + блок 110 м), от 1-этажных домов
@@ -88,6 +89,8 @@ export class World {
   constructor() {
     this.group = new THREE.Group();
     this.colliders = [];
+    this.dyn = [];          // динамические платформы обби: мигание и движение
+    this.killY = null;      // ниже этой высоты — смерть (только у обби)
     this.ziplines = [];
     this.spawn = new THREE.Vector3(190, 0, 250);
     this.spawnYaw = 0;
@@ -123,6 +126,7 @@ export class World {
     this._ground();
     this._city();
     this._course();
+    this._obby();
     this._ziplines();
     this._instancing();
     this._mergeBuildings();
@@ -137,6 +141,7 @@ export class World {
     for (let i = 0; i < CELLS; i++) {
       for (let j = 0; j < CELLS; j++) {
         if (i === 9 && j === 9) continue; // там площадь с курсом паркура
+        if (i === OBBY_CELL[0] && j === OBBY_CELL[1]) continue; // там обби-квартал
         if (rnd() < 0.1) this._parks.add(i + ':' + j);
       }
     }
@@ -153,6 +158,25 @@ export class World {
       t: 'c', x, z, r, bottom, top, surf,
       minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r,
     });
+  }
+
+  // рампа: поверхность линейна от y0 до y1 вдоль оси (axis)
+  addRamp(minX, minZ, maxX, maxZ, y0, y1, axis = 'x', surf = 'concrete') {
+    const c = {
+      t: 'r', minX, minZ, maxX, maxZ, axis, y0, y1, surf,
+      bottom: Math.min(y0, y1), top: Math.max(y0, y1),
+      x: (minX + maxX) / 2, z: (minZ + maxZ) / 2,
+    };
+    this.colliders.push(c);
+    return c;
+  }
+
+  // высота рампы в точке (x, z)
+  rampAt(c, x, z) {
+    const t = c.axis === 'x'
+      ? (x - c.minX) / Math.max(0.001, c.maxX - c.minX)
+      : (z - c.minZ) / Math.max(0.001, c.maxZ - c.minZ);
+    return c.y0 + (c.y1 - c.y0) * Math.min(1, Math.max(0, t));
   }
 
   // скатная крыша (одноэтажки): поверхность = конус с квадратным основанием
@@ -206,6 +230,41 @@ export class World {
     }
   }
 
+  // динамическая платформа: kind 'blink' (вкл/выкл) или 'move' (ездит по синусу)
+  addDyn(c, dyn) {
+    const d = { ...dyn, c, hw: (c.maxX - c.minX) / 2, hd: (c.maxZ - c.minZ) / 2 };
+    this.dyn.push(d);
+    return d;
+  }
+
+  // тик динамических платформ: вызывается из main loop до player.update
+  tickDyn(dt, t) {
+    for (const d of this.dyn) {
+      const c = d.c;
+      if (d.kind === 'blink') {
+        const cycle = d.onT + d.offT;
+        const on = ((t + d.phase) % cycle) < d.onT;
+        if (on !== (c.on !== false)) {
+          c.on = on;
+          if (c.mesh) c.mesh.visible = on;
+        }
+      } else if (d.kind === 'move') {
+        const w = (t + d.phase) * (Math.PI * 2 / d.period);
+        const nx = d.x + (d.dx || 0) * Math.sin(w);
+        const nz = d.z + (d.dz || 0) * Math.sin(w);
+        c.moveDx = nx - c.x;
+        c.moveDz = nz - c.z;
+        c.x = nx;
+        c.z = nz;
+        c.minX = nx - d.hw;
+        c.maxX = nx + d.hw;
+        c.minZ = nz - d.hd;
+        c.maxZ = nz + d.hd;
+        if (c.mesh) { c.mesh.position.x = nx; c.mesh.position.z = nz; }
+      }
+    }
+  }
+
   query(minX, minZ, maxX, maxZ) {
     const cs = this.cellSize;
     const out = new Set();
@@ -216,6 +275,13 @@ export class World {
         const arr = this.grid.get(x * 100000 + z);
         if (arr) for (const i of arr) out.add(this.colliders[i]);
       }
+    }
+    // динамические: всегда проверяются (их максимум несколько), в сетку города не кладём
+    for (const d of this.dyn) {
+      const c = d.c;
+      if (c.on === false) continue;
+      if (c.maxX < minX || c.minX > maxX || c.maxZ < minZ || c.minZ > maxZ) continue;
+      out.add(c);
     }
     return out;
   }
@@ -341,6 +407,7 @@ export class World {
         const z0 = -CITY_HALF + j * CELL + 7.5;
         const size = CELL - 15; // 110
         if (i === 9 && j === 9) continue; // площадь с курсом паркура
+        if (i === OBBY_CELL[0] && j === OBBY_CELL[1]) continue; // там обби-квартал
         const cx = x0 + size / 2, cz = z0 + size / 2;
         const dc = Math.hypot(cx, cz);
 
@@ -570,7 +637,7 @@ export class World {
     const roofs = this.colliders.filter(c => c.roof && c.top >= 7);
     const pipes = this.colliders.filter(c => c.t === 'l');
     // прилёт зипа — только конец bIn: с конца aIn зип улетает, а не приземляется
-    const land = this.ziplines.map((z) => z.bIn).filter(Boolean);
+    const land = this.ziplines.filter((z) => !z.obby).map((z) => z.bIn).filter(Boolean);
     const ok = roofs.map((c) => {
       const cx = (c.minX + c.maxX) / 2, cz = (c.minZ + c.maxZ) / 2, hw = (c.maxX - c.minX) / 2, hd = (c.maxZ - c.minZ) / 2;
       // труба считается только та, что идёт от земли: труба на верхних этажах на крышу не выводит
@@ -636,8 +703,15 @@ export class World {
 
   setRoute(name) {
     this.route = name;
-    this.checkpoints = name === 'roofs' ? this.roofRoute : this.courseRoute;
+    this.checkpoints = name === 'roofs' ? this.roofRoute
+      : (name === 'obby' && this.obbyRoute ? this.obbyRoute : this.courseRoute);
+    this.killY = name === 'obby' ? OBBY.killY : null;
     this.resetCourse();
+  }
+
+  // обби-квартал: полоса препятствий в своей клетке города (координаты — из OBBY)
+  _obby() {
+    this.obbyRoute = buildObby(this);
   }
 
   // пройден ли следующий чекпоинт курса
@@ -735,7 +809,7 @@ export class World {
         this.group.add(leg);
       }
     };
-    sign(190, 243.5, 0, ['1 КУРС', '2 КРЫШИ — старт здесь', '3 ОББИ → (скоро)'], 6, 1.6, 512, 128);
+    sign(190, 243.5, 0, ['1 КУРС', '2 КРЫШИ — старт здесь', '3 ОББИ — восток'], 6, 1.6, 512, 128);
     sign(238, 190, -Math.PI / 2, ['→ ОББИ'], 2.4, 1.2, 256, 128); // у восточного края площади
 
 
@@ -885,11 +959,11 @@ export class World {
 
   // место на кровле свободно: нет декора (венткоробка, башня, труба) поверх
   _clearLanding(px, pz, top) {
+    for (const t of this._towers) {                        // footprint башни занят целиком
+      if (Math.hypot(px - t.x, pz - t.z) < t.r) return false;
+    }
     for (const c of this.colliders) {
       if (c.roof || c.t === 'l') continue;                 // сама кровля и лестницы — не мешают
-      for (const t of this._towers) {                      // footprint башни занят целиком
-        if (Math.hypot(px - t.x, pz - t.z) < t.r) return false;
-      }
       if (c.top < top - 0.3 || c.top > top + 2.4) continue;
       if (c.t === 'c') {
         if (Math.hypot(px - c.x, pz - c.z) < c.r + 0.8) return false;

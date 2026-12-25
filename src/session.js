@@ -27,6 +27,7 @@ export class Session {
     this.splits = [];
     this.seenRespawns = player.respawnCount;
     this.splitT = 0; // сколько ещё показывать сплит
+    this.deaths = 0; // падений в лаву (обби): таймер при этом не прерывается
     this.ghost = null; // призрак лучшего забега: воспроизводится поверх текущего (E2)
     this.rec = []; // траектория текущего забега
     this.recNext = 0;
@@ -41,9 +42,10 @@ export class Session {
 
   // клавиши маршрута (1 — курс, 2 — крыши); вызывается до очистки нажатий кадра
   routeKeys(consume) {
+    const obby = consume('Digit3');
     const roofs = consume('Digit2');
-    if (!roofs && !consume('Digit1')) return false;
-    this.setRoute(roofs ? 'roofs' : 'course');
+    if (!obby && !roofs && !consume('Digit1')) return false;
+    this.setRoute(obby ? 'obby' : roofs ? 'roofs' : 'course');
     return true;
   }
 
@@ -54,9 +56,22 @@ export class Session {
     this.teleportStart();
     // точка старта маршрута становится «пятачком»: время пойдёт, когда отойдём
     const c = this.world.checkpoints[0];
-    if (c) this.world.courseSpawn = { x: c.x, y: 0, z: c.z };
+    if (c) this.world.courseSpawn = { x: c.x, y: c.y, z: c.z };
     if (this.onRoute) this.onRoute(name);
     this.reset();
+  }
+
+  // респавн после падения: на последний пройденный чекпоинт (или на старт)
+  respawnAtCp() {
+    const cps = this.world.checkpoints;
+    const cp = cps[Math.max(0, this.world.cpIndex - 1)] || cps[0];
+    if (!cp) return;
+    this.player.pos.set(cp.x, cp.y + 0.1, cp.z);
+    this.player.vel.set(0, 0, 0);
+    this.player.state = 'ground';
+    this.player.grounded = true;
+    this.deaths++;
+    if (this.onDeath) this.onDeath({ deaths: this.deaths, cp: this.world.cpIndex, time: this.runT });
   }
 
   teleportStart() {
@@ -83,6 +98,7 @@ export class Session {
   reset() {
     this.runOn = false; this.runT = 0; this.runStart = 0; this.splits = []; this.finished = false;
     this.splitT = 0; this.lastSplit = 0; this.record = false;
+    this.deaths = 0;
     if (this.ghost) this.ghost.stop();
   }
 
@@ -98,6 +114,8 @@ export class Session {
     }
     this.nowMs = now == null ? this.clock() : now;
     if (paused) return; // на паузе время замирает
+    // обби: упал ниже лавы — респавн на последнем чекпоинте, таймер продолжает идти
+    if (this.world.killY != null && this.player.pos.y < this.world.killY) this.respawnAtCp();
     if (!this.runOn && !this.finished) {
       const s = this.world.courseSpawn;
       const d = Math.hypot(this.player.pos.x - s.x, this.player.pos.z - s.z);

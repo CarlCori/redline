@@ -180,6 +180,7 @@ export class Player {
       this.vel.x *= Math.max(0, 1 - CFG.slideDecay * dt);
       this.vel.z *= Math.max(0, 1 - CFG.slideDecay * dt);
       this.vel.y -= CFG.gravity * dt;
+      this._rampPull(dt);
       if (input.consume('Space')) { this._endSlide(); this._jump(); return; }
       this._moveAndCollide(dt);
       this._footsteps(dt);
@@ -212,6 +213,7 @@ export class Player {
       this.vel.x *= f; this.vel.z *= f;
     }
     this.vel.y -= CFG.gravity * dt;
+    this._rampPull(dt);
 
     if (input.consume('Space')) { this._jump(); return; }
     if (input.consume('KeyC') && this.rollT <= 0 && this._horizLen() > 4.5) this._startSlide();
@@ -317,6 +319,7 @@ export class Player {
     for (const c of this.world.query(px - 0.25, pz - 0.25, px + 0.25, pz + 0.25)) {
       if (!(px + 0.25 > c.minX && px - 0.25 < c.maxX && pz + 0.25 > c.minZ && pz - 0.25 < c.maxZ)) continue;
       if (c.t === 'p') continue;              // скат крыши — по нему ходим, не перепрыгиваем
+      if (c.t === 'r') continue;              // рампа — по ней ходим и катимся
       if (c.t === 'l') continue;              // труба/лестница — за неё лазаем
       if (c.t === 'c') {
         const dx = px - c.x, dz = pz - c.z;
@@ -465,6 +468,7 @@ export class Player {
     const px = this.pos.x - w.nx * (CFG.radius + 0.25);
     const pz = this.pos.z - w.nz * (CFG.radius + 0.25);
     for (const c of this.world.query(px - 0.05, pz - 0.05, px + 0.05, pz + 0.05)) {
+      if (c.t === 'r') continue;                  // рампа — не стена для воллрана
       if (c.t === 'b' && !(px >= c.minX - 0.05 && px <= c.maxX + 0.05 && pz >= c.minZ - 0.05 && pz <= c.maxZ + 0.05)) continue;
       if (this.pos.y < c.top && this.pos.y + this.height > c.bottom) {
         if (c.t === 'b') return true;
@@ -520,6 +524,7 @@ export class Player {
       this.pos.x - ext, this.pos.z - ext, this.pos.x + ext, this.pos.z + ext
     )) {
       if (c.t === 'p') continue;                 // по скату не цепляемся
+      if (c.t === 'r') continue;                 // по рампе не цепляемся
       if (c.t === 'l') continue;                 // за трубу — отдельное состояние
       if (c.noMantle) continue;                  // перекладина: только подкат
       if (this._grabLock.get(c)) continue;       // только что сорвались с этого уступа
@@ -769,8 +774,25 @@ export class Player {
 
   // ---------------- перемещение и коллизии ----------------
 
+  // едем на движущейся платформе обби: перенос вместе с ней
+  _rideDyn() {
+    if (!this.grounded) return;
+    const R = CFG.radius;
+    for (const c of this.world.query(this.pos.x - R - 0.2, this.pos.z - R - 0.2,
+      this.pos.x + R + 0.2, this.pos.z + R + 0.2)) {
+      if (c.t !== 'b' || (!c.moveDx && !c.moveDz)) continue;
+      if (Math.abs(c.top - this.pos.y) > 0.35) continue;
+      if (this.pos.x + R <= c.minX || this.pos.x - R >= c.maxX) continue;
+      if (this.pos.z + R <= c.minZ || this.pos.z - R >= c.maxZ) continue;
+      this.pos.x += c.moveDx;
+      this.pos.z += c.moveDz;
+      return;
+    }
+  }
+
   _moveAndCollide(dt) {
     this.wallContact = null;
+    this._rideDyn();
 
     // скорость до столкновений — для входа в забег по стене
     this._runSpeed = Math.hypot(this.vel.x, this.vel.z);
@@ -851,6 +873,19 @@ export class Player {
         }
         continue;
       }
+      if (c.t === 'r') {
+        const surf = this._rampSurface(c);
+        if (this.pos.y >= surf - 0.35) continue;            // стоим на рампе
+        // шаг вверх по рампе: допуск пропорционален смещению за кадр
+        if (this.grounded && surf - this.pos.y <= 0.35 + Math.abs(dx) * 1.5) { this.pos.y = surf; continue; }
+        if (!this._overlapY(c)) continue;
+        if (this.pos.x + CFG.radius > c.minX && this.pos.x - CFG.radius < c.maxX &&
+            this.pos.z + CFG.radius > c.minZ && this.pos.z - CFG.radius < c.maxZ) {
+          const nx = this._pushOutX(c, dx);
+          if (nx !== 0) this.vel.x = 0;
+        }
+        continue;
+      }
       if (!this._overlapY(c)) continue;
       if (c.t === 'b') {
         if (!(this.pos.x + R2 > c.minX && this.pos.x - R2 < c.maxX &&
@@ -923,6 +958,18 @@ export class Player {
         }
         continue;
       }
+      if (c.t === 'r') {
+        const surf = this._rampSurface(c);
+        if (this.pos.y >= surf - 0.35) continue;            // стоим на рампе
+        if (this.grounded && surf - this.pos.y <= 0.35 + Math.abs(dz) * 1.5) { this.pos.y = surf; continue; }
+        if (!this._overlapY(c)) continue;
+        if (this.pos.x + CFG.radius > c.minX && this.pos.x - CFG.radius < c.maxX &&
+            this.pos.z + CFG.radius > c.minZ && this.pos.z - CFG.radius < c.maxZ) {
+          const nz = this._pushOutZ(c, dz);
+          if (nz !== 0) this.vel.z = 0;
+        }
+        continue;
+      }
       if (!this._overlapY(c)) continue;
       if (c.t === 'b') {
         if (!(this.pos.x + R2 > c.minX && this.pos.x - R2 < c.maxX &&
@@ -941,6 +988,34 @@ export class Player {
   }
 
   // высота поверхности скатной крыши в точке игрока
+  // высота рампы под ногами
+  _rampSurface(c) { return this.world.rampAt(c, this.pos.x, this.pos.z); }
+
+  // рампа, на которой стоим (если стоит)
+  _rampUnder() {
+    const R2 = CFG.radius;
+    for (const c of this.world.query(this.pos.x - R2, this.pos.z - R2, this.pos.x + R2, this.pos.z + R2)) {
+      if (c.t !== 'r') continue;
+      if (!this._overlapXZ(c, 0.1)) continue;
+      const surf = this._rampSurface(c);
+      if (surf <= this.pos.y + 0.35 && surf > this.pos.y - 0.4) return c;
+    }
+    return null;
+  }
+
+  // подкат по рампе: тяга вниз по уклону (g·sin θ)
+  _rampPull(dt) {
+    const c = this._rampUnder();
+    if (!c) return;
+    const len = c.axis === 'x' ? (c.maxX - c.minX) : (c.maxZ - c.minZ);
+    const k = Math.abs(c.y1 - c.y0) / Math.max(0.001, len);
+    if (k < 0.02) return;
+    const sign = Math.sign(c.y0 - c.y1); // вниз от вершины к низу
+    const a = CFG.gravity * 0.9 * k / Math.sqrt(1 + k * k);
+    if (c.axis === 'x') this.vel.x += sign * a * dt;
+    else this.vel.z += sign * a * dt;
+  }
+
   _roofSurface(c) {
     const dx = Math.abs(this.pos.x - c.x) / c.hw;
     const dz = Math.abs(this.pos.z - c.z) / c.hd;
@@ -959,6 +1034,7 @@ export class Player {
     if (dy <= 0) {
       let best = -Infinity;
       let bestSurf = 'asphalt';
+      let bestPad = 0; // пружина (обби): подброс при приземлении
       for (const c of this.world.query(
         this.pos.x - R2, this.pos.z - R2, this.pos.x + R2, this.pos.z + R2
       )) {
@@ -972,9 +1048,20 @@ export class Player {
           else if (wasGrounded && surf - prevY <= 0.55) { if (surf > best) { best = surf; bestSurf = 'roof'; } }
           continue;
         }
+        if (c.t === 'r') {
+          if (!this._overlapXZ(c, 0.2)) continue;
+          const surf = this._rampSurface(c);
+          if (surf <= prevY + 0.02) { if (surf > best) { best = surf; bestSurf = c.surf || 'concrete'; } }
+          else if (wasGrounded && surf - prevY <= 0.55) { if (surf > best) { best = surf; bestSurf = c.surf || 'concrete'; } }
+          continue;
+        }
         if (!(this.pos.y < c.top && this.pos.y + this.height > c.bottom)) continue;
         if (!this._overlapXZ(c)) continue;
-        if (prevY >= c.top - 0.001 && c.top > best) { best = c.top; bestSurf = c.surf || 'asphalt'; }
+        if (prevY >= c.top - 0.001 && c.top > best) {
+          best = c.top;
+          bestSurf = c.surf || 'asphalt';
+          bestPad = c.pad || 0;
+        }
       }
       const inCity = Math.abs(this.pos.x) < 1040 && Math.abs(this.pos.z) < 1040;
       if (inCity && this.pos.y < 0 && prevY >= -0.001) best = Math.max(best, 0);
@@ -986,6 +1073,11 @@ export class Player {
         this.vel.y = 0;
         this.grounded = true;
         this._surf = bestSurf;
+        if (bestPad) { // пружина: не приземляемся, а подбрасываем
+          this.vel.y = bestPad;
+          this.grounded = false;
+          this.state = 'air';
+        }
       }
     } else {
       for (const c of this.world.query(

@@ -1281,6 +1281,89 @@ const P = await import('../src/protocol.js');
   check('миникарта: рисуется без исключений', threw === '', threw);
 }
 
+
+// ---------------- S2: обби-квартал (R1 рампы, R2 динамические коллайдеры, R3 смерть, R4 трасса) ----------------
+{
+  setSeed(12345);
+  const w = new World().build();
+  w.setRoute('obby');
+  check('обби: маршрут и 25 чекпоинтов', w.route === 'obby' && w.checkpoints.length === 25
+    && w.checkpoints[0].start === true && w.checkpoints[24].finish === true,
+    `${w.route}, cp ${w.checkpoints.length}`);
+  check('обби: killY включён только на обби', w.killY === 1.2, `${w.killY}`);
+  w.setRoute('course');
+  check('курсы: killY выключен', w.killY === null, `${w.killY}`);
+  w.setRoute('obby');
+
+  // R1: рампа поднимает игрока без прыжка
+  const ramps = w.colliders.filter((c) => c.t === 'r');
+  const slope = (c) => Math.abs(c.y1 - c.y0) / (c.axis === 'x' ? (c.maxX - c.minX) : (c.maxZ - c.minZ));
+  check('рампы: уклон не выше 1.0', ramps.length > 0 && ramps.every((c) => slope(c) <= 1.0),
+    `${ramps.length} рамп`);
+  const rp = ramps.find((c) => c.axis === 'x');
+  const q = new Player(w, makeInput({ KeyW: true }));
+  q.pos.set(rp.minX + 0.5, rp.y0 + 0.2, (rp.minZ + rp.maxZ) / 2);
+  q.vel.set(0, 0, 0); q.grounded = true; q.state = 'ground';
+  q.yaw = -Math.PI / 2; // вперёд вдоль +x — по рампе вверх
+  for (let i = 0; i < 240; i++) q.update(1 / 60, makeInput({ KeyW: true }));
+  check('рампа: подъём без прыжка', q.pos.y > rp.y1 - 0.6 && q.pos.x > rp.maxX - 1.5,
+    `y ${q.pos.y.toFixed(2)} (цель ${rp.y1}), x ${q.pos.x.toFixed(1)}`);
+
+  // R2: динамические коллайдеры
+  check('обби: динамические коллайдеры есть и их не больше 60', w.dyn.length > 0 && w.dyn.length <= 60, `${w.dyn.length}`);
+  const blink = w.dyn.find((d) => d.kind === 'blink');
+  const move = w.dyn.find((d) => d.kind === 'move');
+  check('blink: плита включается и выключается', !!blink && !!move, '');
+  let seenOn = false, seenOff = false;
+  for (let i = 0; i < 600; i++) { w.tickDyn(1 / 60, i / 60); if (blink.c.on) seenOn = true; else seenOff = true; }
+  check('blink: оба состояния наступают', seenOn && seenOff, `on ${seenOn}, off ${seenOff}`);
+  // move: центр платформы смещается и дельта за тик записана
+  const x0 = move.c.x;
+  w.tickDyn(1 / 60, 0.5);
+  check('move: плита едет и отдаёт дельту', Math.abs(move.c.moveDx) + Math.abs(move.c.moveDz) > 1e-6,
+    `dx ${move.c.moveDx.toFixed(4)}, dz ${move.c.moveDz.toFixed(4)}`);
+
+  // R2: движущаяся плита везёт игрока
+  const mv = w.dyn.find((d) => d.kind === 'move');
+  const r = new Player(w, makeInput());
+  r.pos.set(mv.c.x, mv.c.top + 0.05, mv.c.z);
+  r.vel.set(0, 0, 0); r.grounded = true; r.state = 'ground';
+  const sx = r.pos.x, sz = r.pos.z;
+  for (let i = 0; i < 180; i++) { w.tickDyn(1 / 60, i / 60); r.update(1 / 60, makeInput()); }
+  check('move: игрок едет вместе с плитой', Math.hypot(r.pos.x - sx, r.pos.z - sz) > 0.5 && r.grounded,
+    `сдвиг ${Math.hypot(r.pos.x - sx, r.pos.z - sz).toFixed(2)} м`);
+
+  // R2: пружина подбрасывает
+  const pad = w.colliders.find((c) => c.pad);
+  check('пружина: задан pad', !!pad && pad.pad > 10, `${pad && pad.pad}`);
+  if (pad) {
+    const pj = new Player(w, makeInput());
+    pj.pos.set((pad.minX + pad.maxX) / 2, pad.top + 0.05, (pad.minZ + pad.maxZ) / 2);
+    pj.vel.set(0, 0, 0); pj.grounded = true; pj.state = 'ground';
+    let vy = 0;
+    for (let i = 0; i < 30; i++) { pj.update(1 / 60, makeInput()); vy = Math.max(vy, pj.vel.y); }
+    check('пружина: подброс по вертикали', vy > 12, `vy ${vy.toFixed(1)}`);
+  }
+
+  // R4: обби-зип существует и двусторонний вход
+  const oz = w.ziplines.filter((z) => z.obby);
+  check('обби-зип: есть и с двумя входами', oz.length > 0 && oz.every((z) => z.aIn && z.bIn && z.len > 1), `${oz.length}`);
+
+  // R3: смерть по killY и респавн на последнем CP
+  const { Session } = await import('../src/session.js');
+  const sess = new Session({ world: w, player: r, best: {}, clock: () => 0, save: () => {} });
+  sess.setRoute('obby');
+  w.cpIndex = 5;
+  const cpAt = w.checkpoints[4]; // respawnAtCp берёт последний пройденный CP
+  r.pos.set(cpAt.x, cpAt.y + 0.2, cpAt.z);
+  r.vel.set(0, 0, 0);
+  r.pos.y = 0.4; // ниже killY
+  sess.update(1 / 60, { paused: false, now: 1000 });
+  check('смерть: счётчик растёт и респавн на CP', sess.deaths === 1 && Math.abs(r.pos.x - cpAt.x) < 1 && Math.abs(r.pos.z - cpAt.z) < 1,
+    `deaths ${sess.deaths}, pos ${r.pos.x.toFixed(1)},${r.pos.z.toFixed(1)}`);
+  check('смерть: таймер и cpIndex не сбрасываются', sess.world.cpIndex === 5, `${sess.world.cpIndex}`);
+}
+
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 

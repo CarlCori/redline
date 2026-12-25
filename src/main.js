@@ -126,7 +126,7 @@ window.addEventListener('keydown', (e) => {
   if (e.target && e.target.tagName === 'INPUT') return; // печатаем ник — не играем
   if (e.code === 'Enter' && session.finished) { ui.restart(); return; }
   if (e.code === 'KeyM') ui.toggleMute();
-  if (e.code === 'Digit3') ui.toast('Обби — в следующем спринте');
+  if (e.code === 'Digit3' && !session.finished) session.setRoute('obby');
 });
 
 window.addEventListener('resize', () => rig.resize());
@@ -141,6 +141,12 @@ session.onFinish = ({ time, best, record, splits, top, placement, medal }) => {
   if (document.exitPointerLock) document.exitPointerLock();
   if (!ui.isMuted()) audio.play('finish', 0.6);
 };
+// падение в лаву: короткое сообщение и звук, таймер забега не прерывается
+session.onDeath = ({ deaths, cp }) => {
+  ui.toast(`Упал! CP ${cp} · смертей ${deaths}`, 2000);
+  if (!ui.isMuted()) audio.play('hardland', 0.5);
+};
+
 session.onRoute = () => {
   nav.buildRings(); ui.hideRunUI(); ui.updateRoom(); ui.updateRecLink();
 };
@@ -204,6 +210,8 @@ function loop(now) {
 
   // пауза: если захват мыши потерян (Esc, Alt-Tab), игра не двигается
   const paused = !input.locked;
+  // динамические платформы обби: мигание и движение считаются до физики
+  world.tickDyn(dt, now / 1000);
   if (paused) input.clearHeld(); // удержание сбрасываем, нажатия-кадра остаются для клавиш меню
   if (!paused) player.update(dt, input);
 
