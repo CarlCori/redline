@@ -6,7 +6,11 @@ import { Ghost, ghostFor, GHOST_HZ, GHOST_MAX } from './ghost.js';
 export const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 export const TOP_N = 5;
 // медали: если своего рекорда ещё нет — стартовые пороги, иначе от личного лучшего времени
-export const MEDALS = { course: { gold: 26, silver: 34, bronze: 48 }, roofs: { gold: 150, silver: 210, bronze: 330 } };
+export const MEDALS = {
+  course: { gold: 26, silver: 34, bronze: 48 },
+  roofs: { gold: 150, silver: 210, bronze: 330 },
+  obby2: { bronze: 420 },   // марафон на 60 чекпоинтов — 7 минут
+};
 export const MEDAL_NAMES = { gold: '🥇 Золото', silver: '🥈 Серебро', bronze: '🥉 Бронза' };
 
 export class Session {

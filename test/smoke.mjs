@@ -1392,7 +1392,12 @@ const P = await import('../src/protocol.js');
 {
   const { OBBY2 } = await import('../src/obby.js');
   const { CPS_NEED } = await import('../src/protocol.js');
+  const t0 = performance.now();
   const ow = new World({ obbyWorld: true }).build();
+  const buildMs = performance.now() - t0;
+  check('мир обби: строится без города и быстро',
+    buildMs < 600 && ow._tallBuildings.length === 0 && ow.ziplines.length === 0,
+    `${buildMs.toFixed(1)} мс, домов ${ow._tallBuildings.length}, зипов ${ow.ziplines.length}`);
 
   check('портал: у города один портал в мир-обби',
     world.portals.length === 1 && world.portals[0].to === 'obby2',
@@ -1408,7 +1413,6 @@ const P = await import('../src/protocol.js');
   check('мир-обби: killY из OBBY2, killBox нет', ow.killY === OBBY2.killY && ow.killBox === null, `killY ${ow.killY}`);
   check('мир-обби: свой портал обратно в город', ow.portals.length === 1 && ow.portals[0].to === 'city',
     JSON.stringify(ow.portals.map((q) => [q.x, q.y, q.z, q.to])));
-  check('мир-обби: строится быстро (без города)', ow.checkpoints.length === 60, `${ow.colliders.length} коллайдеров`);
 
   // под каждым чекпоинтом — плита обби (иначе респавн уводит в пустоту)
   const boxOf = (c) => ow.colliders.find((k) => k.t === 'b' && k.obby &&
@@ -1437,7 +1441,7 @@ const P = await import('../src/protocol.js');
       : Math.abs(B.z - A.z) - (a.maxZ - a.minZ) / 2 - (b.maxZ - b.minZ) / 2;
     if (gap > worstGap) { worstGap = gap; worstAt = i; }
   }
-  check('мир-обби: худший зазор прыжок-прыжок', worstGap <= 4.6 && reach(0.5) > worstGap,
+  check('мир-обби: худший зазор ≤ 4.2 м (требование ТЗ)', worstGap <= 4.2 && reach(0.5) > worstGap,
     `cp ${worstAt}, зазор ${worstGap.toFixed(2)} м, дальность ${reach(0.5).toFixed(2)} м`);
 
   // подъём: 100+ м по лестницам, динамические плиты крутятся через tickDyn

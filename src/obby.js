@@ -277,7 +277,7 @@ export function makePortal(world, x, y, z, yaw, to, lines) {
   if (lines) {
     board(world, x + Math.cos(yaw) * 3.4, z - Math.sin(yaw) * 3.4, yaw, lines, 3.4, 1.4, 320, 128, '#3ddc84', y);
   }
-  const p = { x, y, z, r: 2.2, to, yaw };
+  const p = { x, y, z, r: 2.5, to, yaw };   // радиус 2.5 м — как в ТЗ, зипы рядом не задевает
   world.portals.push(p);
   return p;
 }
@@ -387,8 +387,8 @@ export function buildObbyWorld(world) {
   // §3 «Небо»: узкие балки над лавой, финиш наверху
   const up3 = stairs(s2[s2.length - 1], 4, 13);
   board(world, up3[0] + 3.2, up3[1] - 3.2, 0, ['§3 НЕБО', 'узкие балки', 'финиш наверху'], 3.4, 1.4, 320, 128, '#2f9e8f', up3[2]);
-  // балка 1.4 м широкая: шаг 5.8 даёт зазор 4.4 м — тот же, что в обби города
-  const s3 = serp(up3[0] + 5.8, up3[1], [7, 7, 6], up3[2], 0.2, 5.8);
+  // балка 1.4 м широкая: шаг 5.5 даёт зазор 4.1 м — в пределах требования ≤ 4.2 м
+  const s3 = serp(up3[0] + 5.5, up3[1], [7, 7, 6], up3[2], 0.2, 5.5);
   s3.forEach(([x, z, y], i) => {
     const last = i === s3.length - 1;
     if (last) {
