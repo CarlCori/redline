@@ -1368,6 +1368,24 @@ const P = await import('../src/protocol.js');
   check('смерть: счётчик растёт и респавн на CP', sess.deaths === 1 && Math.abs(r.pos.x - cpAt.x) < 1 && Math.abs(r.pos.z - cpAt.z) < 1,
     `deaths ${sess.deaths}, pos ${r.pos.x.toFixed(1)},${r.pos.z.toFixed(1)}`);
   check('смерть: таймер и cpIndex не сбрасываются', sess.world.cpIndex === 5, `${sess.world.cpIndex}`);
+
+  // R3б: лава только внутри арены — на улице и входной рампе (y < killY) смерти нет
+  const { OBBY } = await import('../src/obby.js');
+  const r2 = new Player(w);
+  const ent = w.colliders.find((c) => c.t === 'r' && c.minZ === 178);
+  r2.pos.set(ent.minX - 1.2, 0.15, (ent.minZ + ent.maxZ) / 2);
+  r2.vel.set(0, 0, 0); r2.yaw = -Math.PI / 2;
+  const sess2 = new Session({ world: w, player: r2, best: {}, clock: () => 0, save: () => {} });
+  sess2.setRoute('obby');
+  let onRim = false;
+  for (let i = 0; i < 240 && !onRim; i++) {
+    w.tickDyn(1 / 60, i / 60);
+    r2.update(1 / 60, makeInput({ KeyW: true }));
+    sess2.update(1 / 60, { paused: false, now: 1000 + i * 16 });
+    if (r2.pos.y >= OBBY.floorY - 0.2 && r2.pos.x > OBBY.x0) onRim = true;
+  }
+  check('входная рампа: подъём с улицы без смерти', onRim && sess2.deaths === 0,
+    `y ${r2.pos.y.toFixed(2)}, смертей ${sess2.deaths}`);
 }
 
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);

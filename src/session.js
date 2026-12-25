@@ -115,7 +115,11 @@ export class Session {
     this.nowMs = now == null ? this.clock() : now;
     if (paused) return; // на паузе время замирает
     // обби: упал ниже лавы — респавн на последнем чекпоинте, таймер продолжает идти
-    if (this.world.killY != null && this.player.pos.y < this.world.killY) this.respawnAtCp();
+    // обби: упал в лаву — респавн на последнем чекпоинте, таймер продолжает идти.
+    // провераем план арены: на улице и входной рампе (y < killY) смерти нет
+    const p = this.player.pos, kb = this.world.killBox;
+    if (this.world.killY != null && p.y < this.world.killY &&
+      (!kb || (p.x > kb.minX && p.x < kb.maxX && p.z > kb.minZ && p.z < kb.maxZ))) this.respawnAtCp();
     if (!this.runOn && !this.finished) {
       const s = this.world.courseSpawn;
       const d = Math.hypot(this.player.pos.x - s.x, this.player.pos.z - s.z);

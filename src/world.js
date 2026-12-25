@@ -91,6 +91,7 @@ export class World {
     this.colliders = [];
     this.dyn = [];          // динамические платформы обби: мигание и движение
     this.killY = null;      // ниже этой высоты — смерть (только у обби)
+    this.killBox = null;    // план обби: лава только внутри, на подходе к рампе безопасно
     this.ziplines = [];
     this.spawn = new THREE.Vector3(190, 0, 250);
     this.spawnYaw = 0;
@@ -707,6 +708,9 @@ export class World {
     this.checkpoints = name === 'roofs' ? this.roofRoute
       : (name === 'obby' && this.obbyRoute ? this.obbyRoute : this.courseRoute);
     this.killY = name === 'obby' ? OBBY.killY : null;
+    // лава лежит внутри арены: на подходе (улица, входная рампа) не убиваем
+    this.killBox = name === 'obby'
+      ? { minX: OBBY.x0, maxX: OBBY.x1, minZ: OBBY.z0, maxZ: OBBY.z1 } : null;
     this.resetCourse();
   }
 
