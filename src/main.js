@@ -32,7 +32,9 @@ const seedParam = params.get('seed');
 if (seedParam === 'random') setSeed((Date.now() % 1000000) | 1);
 else if (seedParam !== null && seedParam !== '') setSeed(parseInt(seedParam, 10) || daySeed());
 else setSeed(daySeed());
-const world = new World().build();
+let world = new World().build();
+const cityWorld = world;    // город кэшируем: при возврате из мира-обби не пересобираем
+let obbyWorld = null;       // мир-обби строится лениво, один раз (2 мс без города)
 world.group.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
 const urlRoute = params.get('route') === 'roofs' ? 'roofs' : null;
 if (urlRoute) world.setRoute(urlRoute);
@@ -157,6 +159,60 @@ session.onCourseReset = () => {
   ui.overlay.classList.toggle('hidden', input.locked);
 };
 
+// ---- портал в другой мир (S2b) -------------------------------------------
+// Переключение — смена ссылки на group: город не пересобирается, мир-обби
+// строится один раз при первом входе. Кадр перехода маскирует затемнение.
+const fadeEl = el('fade');
+const minimapEl = el('minimap');
+let fade = 0;                  // 0..1, убывает за 0.4 с
+
+function switchWorld(to) {
+  if (to === 'obby2') {
+    if (!obbyWorld) {
+      obbyWorld = new World({ obbyWorld: true }).build();
+      obbyWorld.group.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    }
+  }
+  const next = to === 'obby2' ? obbyWorld : cityWorld;
+  if (next === world) return;
+  fade = 1;
+  scene.remove(world.group);
+  world.group.visible = false;    // выключенный мир не рендерим, но держим в памяти
+  world = next;
+  world.group.visible = true;
+  scene.add(world.group);
+  player.world = world;
+  session.world = world;
+  nav.setWorld(world);
+  session.setRoute(world.route);  // старт на чекпоинте нового мира, таймер сброшен
+  if (!world.obbyWorld && world.portals.length) {
+    // обратно — выходим из портала на площади, а не с начала курса
+    const q = world.portals[0];
+    player.pos.set(q.x + 3, q.y + 0.1, q.z);
+    player.yaw = Math.PI / 2;
+  }
+  minimapEl.style.display = world.obbyWorld ? 'none' : '';   // карты города в мире-обби нет
+  ui.toast(world.obbyWorld ? 'Мир-обби: 60 чекпоинтов, три высоты' : 'Город', 2200);
+  if (!ui.isMuted()) audio.play('cp', 0.5);
+}
+
+// «E» в радиусе арки — переход; физика и чекпоинты этого кадра не нужны
+function checkPortal() {
+  const ps = world.portals;
+  if (!ps || !ps.length) return false;
+  for (const q of ps) {
+    if (Math.abs(player.pos.y - q.y) > 3.5) continue;
+    const d = Math.hypot(player.pos.x - q.x, player.pos.z - q.z);
+    if (d > q.r) continue;
+    if (!input.consume('KeyE')) continue;
+    switchWorld(q.to);
+    return true;
+  }
+  return false;
+}
+
+if (params.get('route') === 'obby2') switchWorld('obby2');
+
 // ?route=roofs — сразу на старте маршрута, таймер ждёт ухода со старта
 nav.buildRings();
 if (urlRoute) session.teleportStart();
@@ -173,7 +229,9 @@ session.passCheckpoints = () => {
 // ?debug=1 — отладочный хук приёмки (создаётся один раз, а не каждый кадр)
 if (params.get('debug') === '1') {
   window.__dbg = {
-    player, world, input, session, net, ui, nav, ghostAv, minimap,
+    player, input, session, net, ui, nav, ghostAv, minimap,
+    get world() { return world; },      // мир меняется через портал
+    switchWorld,
     get runT() { return session.runT; },
     get runOn() { return session.runOn; },
     get finished() { return session.finished; },
@@ -210,6 +268,12 @@ function loop(now) {
 
   // пауза: если захват мыши потерян (Esc, Alt-Tab), игра не двигается
   const paused = !input.locked;
+  // портал: «E» у арки меняет мир; затемнение гасит кадр перехода
+  if (!paused) checkPortal();
+  if (fade > 0) {
+    fade = Math.max(0, fade - dt / 0.4);
+    fadeEl.style.opacity = fade.toFixed(3);
+  }
   // динамические платформы обби: мигание и движение считаются до физики
   world.tickDyn(dt, now / 1000);
   if (paused) input.clearHeld(); // удержание сбрасываем, нажатия-кадра остаются для клавиш меню

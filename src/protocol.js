@@ -9,7 +9,7 @@ export const MAX_SPEED = 16;        // м/с — обычная беглая с�
 export const MAX_ZIP_SPEED = 80;    // м/с — на зипах летим до 67, дальше не верим
 export const MIN_RUN_MS = 8000;     // забег короче — не засчитываем
 // сколько чекпоинтов пройдено у маршрута: финиш с меньшим числом не записываем
-export const CPS_NEED = { course: 9, roofs: 8, obby: 25 };
+export const CPS_NEED = { course: 9, roofs: 8, obby: 25, obby2: 60 };
 
 // «забег дня»: общий сид на календарный день по МСК — свои бегут один город в сутки
 export const DAY_TZ = 3; // UTC+3

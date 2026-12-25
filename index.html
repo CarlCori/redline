@@ -9,6 +9,8 @@
     html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: 'Segoe UI', Arial, sans-serif; }
     #app { width: 100%; height: 100%; }
     canvas { display: block; }
+    /* затемнение на переходе через портал: за 0.4 с закрывает и открывает кадр */
+    #fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: none; z-index: 40; }
     #overlay {
       position: fixed; inset: 0; display: flex; flex-direction: column;
       align-items: center; justify-content: center; gap: 14px;
@@ -100,6 +102,7 @@
 </head>
 <body>
   <div id="app"></div>
+  <div id="fade"></div>
   <div id="hud">
     <div id="crosshair"></div>
     <div id="left">
@@ -133,13 +136,14 @@
       <b>WASD</b> движение · <b>мышь</b> обзор · <b>Shift</b> ускорение · <b>Space</b> прыжок / отрыв от стены / спрыгнуть с уступа<br>
       <b>W в стену</b> забег по стене · <b>W на стене</b> подъём вверх · <b>автомат</b> цепляние за уступ при падении · <b>W</b> подтягивание<br>
       <b>автомат</b> прыжок через препятствие на бегу · <b>C</b> подкат · <b>E</b> зиплайн · <b>W</b> у трубы — лезть вверх · <b>M</b> звук · <b>R</b> респавн на курс · <b>T</b> случайная точка города<br>
-      маршруты: <b>1</b> курс · <b>2</b> крыши · <b>3</b> обби (лавовая полоса препятствий) · указатели на площади и у восточного края
+      маршруты: <b>1</b> курс · <b>2</b> крыши · <b>3</b> обби (лавовая полоса препятствий) · указатели на площади и у восточного края ·
+      <b>E</b> у арки-портала — переход в мир-обби (60 чекпоинтов, три высоты) и обратно
     </div>
   </div>
   <div id="overlay">
     <h1>REDLINE</h1>
     <div class="sub">Паркур по городу 2×2 км — стены, уступы, зиплайны, небоскрёбы</div>
-    <div class="goal">Цель: пройти чекпоинты маршрута быстрее лучшего времени — <b>1</b> курс, <b>2</b> крыши, <b>3</b> обби</div>
+    <div class="goal">Цель: пройти чекпоинты маршрута быстрее лучшего времени — <b>1</b> курс, <b>2</b> крыши, <b>3</b> обби, а <b>E</b> у арки ведёт в мир-обби на 60 чекпоинтов</div>
     <details id="keysBox" class="keysBox">
     <summary>Управление</summary>
     <div class="keys">

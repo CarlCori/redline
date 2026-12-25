@@ -28,7 +28,7 @@ function lavaTexture() {
 }
 
 // доска-указатель (как городские из S1), без коллайдера
-function board(world, x, z, yaw, lines, w, h, cw, ch, color = '#ffc53d') {
+function board(world, x, z, yaw, lines, w, h, cw, ch, color = '#ffc53d', y0 = 0) {
   const c = document.createElement('canvas');
   c.width = cw; c.height = ch;
   const g = c.getContext('2d');
@@ -45,15 +45,82 @@ function board(world, x, z, yaw, lines, w, h, cw, ch, color = '#ffc53d') {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide }));
-  plane.position.set(x, 2.6 + h / 2, z);
+  plane.position.set(x, y0 + 2.6 + h / 2, z);
   plane.rotation.y = yaw;
   world.group.add(plane);
   const legMat = mat(0x3f4348);
   for (const dx of [-w / 2 + 0.3, w / 2 - 0.3]) {
     const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.6, 0.12), legMat);
-    leg.position.set(x + Math.cos(yaw) * dx, 1.3, z - Math.sin(yaw) * dx);
+    leg.position.set(x + Math.cos(yaw) * dx, y0 + 1.3, z - Math.sin(yaw) * dx);
     world.group.add(leg);
   }
+}
+
+// плита-платформа: обычный бокс (без roof:true), сверху y. Метка obby — чтобы проверка
+// декора кровель не приняла плиту за венткоробку.
+function mkPlat(world, cps) {
+  return (cx, cz, w, d, y, mat_, opts = {}) => {
+    const c = { t: 'b', minX: cx - w / 2, minZ: cz - d / 2, maxX: cx + w / 2, maxZ: cz + d / 2,
+      top: y, bottom: y - 0.45, surf: 'concrete', obby: true };
+    world.colliders.push(c);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.45, d), mat_);
+    mesh.position.set(cx, y - 0.225, cz);
+    world.group.add(mesh);
+    c.mesh = mesh;
+    if (opts.dyn) world.addDyn(c, opts.dyn);
+    if (opts.cp !== false) {
+      c.cpIndex = cps.length;
+      cps.push({ x: cx, z: cz, y, r: opts.r || 2.5, hint: opts.hint || 'Прыгай дальше' });
+    }
+    return c;
+  };
+}
+
+// зиплайн: столбы, трос, якоря; y якорей = top + 2.6, входы = top + 0.05 (как в городе)
+function mkZip(world) {
+  const post = (x, z, top) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 2.6, 8), mat(0x555c66));
+    m.position.set(x, top + 1.3, z);
+    world.group.add(m);
+  };
+  return (ax, az, aTop, bx, bz, bTop, tag = {}) => {
+    const a = new THREE.Vector3(ax, aTop + 2.6, az);
+    const b = new THREE.Vector3(bx, bTop + 2.6, bz);
+    const dir = b.clone().sub(a);
+    const len = dir.length();
+    dir.normalize();
+    post(ax, az, aTop);
+    post(bx, bz, bTop);
+    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, len, 6), mat(0xc9d2dc));
+    cable.position.copy(a).add(b).multiplyScalar(0.5);
+    cable.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    world.group.add(cable);
+    for (const p of [a, b]) {
+      const anchor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), mat(0xffc53d));
+      anchor.position.copy(p);
+      world.group.add(anchor);
+    }
+    world.ziplines.push({
+      a, b, dir, len, obby: true, course: false, ...tag,
+      aIn: new THREE.Vector3(ax, aTop + 0.05, az),
+      bIn: new THREE.Vector3(bx, bTop + 0.05, bz),
+      aTop, bTop,
+    });
+  };
+}
+
+// подъём вверх: лестница у края площадки + площадка приземления наверху.
+// Лестница — единственный способ подняться на десятки метров: зип катит только вниз.
+// dir: 0 = +x, 1 = -x, 2 = +z, 3 = -z
+function lift(world, plat, px, pz, y, up, dir, mat_, opts = {}) {
+  const hw = 1.7;
+  const lx = dir === 0 ? px + hw + 0.5 : dir === 1 ? px - hw - 0.5 : px;
+  const lz = dir === 2 ? pz + hw + 0.5 : dir === 3 ? pz - hw - 0.5 : pz;
+  world.addClimber(lx, lz, y, y + up, true);
+  // площадка приземления накрывает верх лестницы: встали наверху — можно шагнуть вперёд
+  const nx = dir === 0 ? lx + 1.2 : dir === 1 ? lx - 1.2 : px;
+  const nz = dir === 2 ? lz + 1.2 : dir === 3 ? lz - 1.2 : pz;
+  return plat(nx, nz, 3.4, 3.4, y + up, mat_, { hint: `Лестница: +${up} м`, ...opts });
 }
 
 export function buildObby(world) {
@@ -64,22 +131,7 @@ export function buildObby(world) {
   };
   const cps = [];
 
-  // плита-платформа: обычный бокс (без roof:true), сверху y
-  const plat = (cx, cz, w, d, y, m, opts = {}) => {
-    // obby: метка уровня — чтобы проверка декора кровель не приняла плиту за венткоробку
-    const c = { t: 'b', minX: cx - w / 2, minZ: cz - d / 2, maxX: cx + w / 2, maxZ: cz + d / 2, top: y, bottom: y - 0.45, surf: 'concrete', obby: true };
-    world.colliders.push(c);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.45, d), m);
-    mesh.position.set(cx, y - 0.225, cz);
-    g.add(mesh);
-    c.mesh = mesh;
-    if (opts.dyn) world.addDyn(c, opts.dyn);
-    if (opts.cp !== false) {
-      c.cpIndex = cps.length;
-      cps.push({ x: cx, z: cz, y, r: 2.5, hint: opts.hint || 'Прыгай дальше' });
-    }
-    return c;
-  };
+  const plat = mkPlat(world, cps);
 
   // 0) арена: бортик по периметру + парапет, внутри — лава
   const rim = (x0, z0, x1, z1) => {
@@ -146,35 +198,7 @@ export function buildObby(world) {
   plat(317, 189, 3.4, 3.4, 5.2, M.plat);
 
   // 5) «Пропасть»: два зипа подряд + балка-мостик
-  const zpost = (x, z, top) => {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 2.6, 8), mat(0x555c66));
-    post.position.set(x, top + 1.3, z);
-    g.add(post);
-  };
-  const zip = (ax, az, aTop, bx, bz, bTop) => {
-    const a = new THREE.Vector3(ax, aTop + 2.6, az);
-    const b = new THREE.Vector3(bx, bTop + 2.6, bz);
-    const dir = b.clone().sub(a);
-    const len = dir.length();
-    dir.normalize();
-    zpost(ax, az, aTop);
-    zpost(bx, bz, bTop);
-    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, len, 6), mat(0xc9d2dc));
-    cable.position.copy(a).add(b).multiplyScalar(0.5);
-    cable.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    g.add(cable);
-    for (const p of [a, b]) {
-      const anchor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), mat(0xffc53d));
-      anchor.position.copy(p);
-      g.add(anchor);
-    }
-    world.ziplines.push({
-      a, b, dir, len, obby: true, course: false,
-      aIn: new THREE.Vector3(ax, aTop + 0.05, az),
-      bIn: new THREE.Vector3(bx, bTop + 0.05, bz),
-      aTop, bTop,
-    });
-  };
+  const zip = mkZip(world);
   // зип катит только под гору (как в городе): принимающая плита ниже
   plat(323.5, 189, 3.4, 3.4, 5.4, M.plat, { hint: 'Зип: подходи и жми E' });
   // площадка приземления широкая: на зипах съезжаешь быстро
@@ -200,5 +224,189 @@ export function buildObby(world) {
   plat(292, 154.5, 4, 4, 3.0, M.plat, { cp: false });
   plat(297, 146.5, 3.4, 3.4, 2.9, M.plat, { cp: false });
 
+  return cps;
+}
+
+// ---------------- мир-обби (S2b): отдельный мир за порталом ----------------
+// Тот же обби, но без города: 2000×2000 м, лава везде, три секции на разной высоте.
+// Цель — не красота, а длина: 60 чекпоинтов, на которых можно зависнуть на полчаса.
+
+export const OBBY2 = { killY: -1.0, lavaY: -2.5, size: 2000, cps: 60 };
+
+function portalTexture() {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#0d1016';
+  g.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 5; i++) {
+    g.strokeStyle = i % 2 ? '#3ddc84' : '#2f7fd6';
+    g.lineWidth = 7;
+    g.beginPath();
+    g.arc(64, 64, 9 + i * 11, i * 0.8, i * 0.8 + 4.4);
+    g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// портал-арка: вход и выход между городом и миром-обби. Срабатывает по «E» в радиусе r.
+export function makePortal(world, x, y, z, yaw, to, lines) {
+  const grp = new THREE.Group();
+  grp.position.set(x, y, z);
+  grp.rotation.y = yaw;
+  const frame = mat(0x2a3140);
+  for (const sx of [-1.7, 1.7]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5, 0.5), frame);
+    post.position.set(sx, 2.5, 0);
+    grp.add(post);
+  }
+  const top = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.45, 0.5), frame);
+  top.position.set(0, 5, 0);
+  grp.add(top);
+  const disc = new THREE.Mesh(
+    new THREE.CircleGeometry(1.55, 24),
+    new THREE.MeshBasicMaterial({ map: portalTexture(), side: THREE.DoubleSide })
+  );
+  disc.position.set(0, 2.5, 0.03);
+  grp.add(disc);
+  world.spinners.push(disc);          // крутится в world.tickDyn
+  world.group.add(grp);
+  // доска сбоку от арки, чтобы её не перекрывала
+  if (lines) {
+    board(world, x + Math.cos(yaw) * 3.4, z - Math.sin(yaw) * 3.4, yaw, lines, 3.4, 1.4, 320, 128, '#3ddc84', y);
+  }
+  const p = { x, y, z, r: 2.2, to, yaw };
+  world.portals.push(p);
+  return p;
+}
+
+export function buildObbyWorld(world) {
+  const g = world.group;
+  const M = {
+    rim: mat(0x6b6f76), plat: mat(0x4a4e55), beam: mat(0x8d6a3f),
+    blink: mat(0x2f9e8f), move: mat(0xc9803a),
+  };
+  const cps = [];
+  const plat = mkPlat(world, cps);
+
+  // лава: коллайдера нет — падение ниже killY = смерть, респавн на последний чекпоинт
+  const deep = new THREE.Mesh(new THREE.PlaneGeometry(OBBY2.size, OBBY2.size), mat(0x11151c));
+  deep.rotation.x = -Math.PI / 2;
+  deep.position.y = OBBY2.lavaY - 8;
+  g.add(deep);
+  const lt = lavaTexture();
+  lt.repeat.set(40, 40);
+  const lava = new THREE.Mesh(
+    new THREE.PlaneGeometry(OBBY2.size, OBBY2.size),
+    new THREE.MeshLambertMaterial({ map: lt })
+  );
+  lava.rotation.x = -Math.PI / 2;
+  lava.position.y = OBBY2.lavaY;
+  g.add(lava);
+
+  // змейка: ряды вдоль X (шаг 6.5), между рядами сдвиг 7 м по Z, направление чередуется.
+  // Δy 0.2 — плиту можно шагнуть без прыжка; зазор 3.1 м — прыжок в спринте.
+  const serp = (x0, z0, lens, y0, dy = 0.2, step = 6.5) => {
+    const pts = [];
+    let x = x0, z = z0, y = y0, dir = 1;
+    for (const n of lens) {
+      for (let i = 0; i < n; i++) { pts.push([x, z, y]); x += dir * step; y += dy; }
+      x -= dir * step;
+      z += 7;
+      dir = -dir;
+    }
+    return pts;
+  };
+
+  // лестницы между секциями: по 14 м за подход, площадка приземления сверху
+  const stairs = (from, n, up) => {
+    let cx = from[0], cz = from[1], cy = from[2];
+    for (let k = 0; k < n; k++) {
+      const c = lift(world, plat, cx, cz, cy, up, 0, M.rim, { cp: false });
+      cx = (c.minX + c.maxX) / 2;
+      cz = (c.minZ + c.maxZ) / 2;
+      cy = c.top;
+    }
+    return [cx, cz, cy];
+  };
+
+  // вертолёт у портала: сюда выходим из города, чекпоинтом не считается
+  plat(-6.5, 0, 7, 7, 10, M.rim, { cp: false });
+  makePortal(world, -6.5, 10, 0, 0, 'city', ['ПОРТАЛ', '→ город', 'жми E']);
+
+  // §1 «Разминка»: 20 плит, две мигают, одна ездит
+  const s1 = serp(0, 0, [7, 7, 6], 10);
+  s1.forEach(([x, z, y], i) => {
+    if (i === 0) {
+      plat(x, z, 3.4, 3.4, y, M.plat, { hint: 'Старт мира-обби: 60 чекпоинтов' });
+      cps[0].start = true;
+      return;
+    }
+    if (i === 5 || i === 12) {
+      plat(x, z, 3.2, 3.2, y, M.blink, {
+        dyn: { kind: 'blink', onT: 1.4, offT: 1.0, phase: i === 5 ? 0.2 : 0.9 },
+        hint: 'Мигающая плита: жди включения',
+      });
+      return;
+    }
+    if (i === 16) {
+      plat(x, z, 3.2, 3.2, y, M.move, {
+        dyn: { kind: 'move', x, z, y, dx: 1.2, period: 5, phase: 0.5 },
+        hint: 'Ездящая плита: прыгай в близкой фазе',
+      });
+      return;
+    }
+    plat(x, z, 3.4, 3.4, y, M.plat);
+  });
+
+  // §2 «Конвейер»: ездящие плиты, 20 чекпоинтов
+  const up2 = stairs(s1[s1.length - 1], 3, 14);
+  board(world, up2[0] + 3.2, up2[1] - 3.2, 0, ['§2 КОНВЕЙЕР', 'плиты едут', 'жди фазу'], 3.4, 1.4, 320, 128, '#c9803a', up2[2]);
+  const s2 = serp(up2[0] + 6.5, up2[1], [7, 7, 6], up2[2]);
+  s2.forEach(([x, z, y], i) => {
+    if (i === 4 || i === 15) {
+      plat(x, z, 3.2, 3.2, y, M.blink, {
+        dyn: { kind: 'blink', onT: 1.3, offT: 1.1, phase: i === 4 ? 0.0 : 0.7 },
+        hint: 'Мигающая плита',
+      });
+      return;
+    }
+    if (i % 3 === 1) {
+      const dz = i % 2 === 0;
+      const dyn = dz
+        ? { kind: 'move', x, z, y, dz: 1.2, period: 5, phase: i * 0.3 }
+        : { kind: 'move', x, z, y, dx: 1.2, period: 5, phase: i * 0.3 };
+      plat(x, z, 3.2, 3.2, y, M.move, { dyn, hint: 'Ездящая плита: прыгай в близкой фазе' });
+      return;
+    }
+    plat(x, z, 3.4, 3.4, y, M.plat);
+  });
+
+  // §3 «Небо»: узкие балки над лавой, финиш наверху
+  const up3 = stairs(s2[s2.length - 1], 4, 13);
+  board(world, up3[0] + 3.2, up3[1] - 3.2, 0, ['§3 НЕБО', 'узкие балки', 'финиш наверху'], 3.4, 1.4, 320, 128, '#2f9e8f', up3[2]);
+  // балка 1.4 м широкая: шаг 5.8 даёт зазор 4.4 м — тот же, что в обби города
+  const s3 = serp(up3[0] + 5.8, up3[1], [7, 7, 6], up3[2], 0.2, 5.8);
+  s3.forEach(([x, z, y], i) => {
+    const last = i === s3.length - 1;
+    if (last) {
+      plat(x, z, 8, 8, y, M.rim, { hint: 'Финиш мира-обби', r: 4 });
+      cps[cps.length - 1].finish = true;
+      return;
+    }
+    if (i === 4 || i === 9 || i === 14) {
+      plat(x, z, 1.4, 3.4, y, M.blink, {
+        dyn: { kind: 'blink', onT: 1.2, offT: 1.0, phase: i * 0.35 },
+        hint: 'Мигающая балка',
+      });
+      return;
+    }
+    plat(x, z, 1.4, 3.4, y, M.beam, { hint: 'Узкая балка: тормози (C)' });
+  });
+
+  world.courseSpawn = new THREE.Vector3(s1[0][0], s1[0][2] + 0.1, s1[0][1]);
+  world.courseSpawnYaw = -Math.PI / 2;   // взгляд вдоль трассы (+X)
   return cps;
 }

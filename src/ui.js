@@ -18,7 +18,8 @@ export const STATE_NAMES = {
 
 // подпись комнаты: маршрут + сид, по ним совпадают рекорды и мультиплеер
 export function roomLabel(world, seed = mapSeed()) {
-  return `Комната: ${world.route === 'roofs' ? 'крыши' : 'курс'} · сид ${seed}`;
+  const names = { roofs: 'крыши', obby: 'обби', obby2: 'мир-обби' };
+  return `Комната: ${names[world.route] || 'курс'} · сид ${seed}`;
 }
 
 // ссылка на таблицу рекордов именно нашей комнаты

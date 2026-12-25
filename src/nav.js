@@ -2,7 +2,9 @@ import * as THREE from 'three';
 
 // Навигация курса: кольца-чекпоинты, маяк, стрелка и подпись.
 // Вынесено из main.js — здесь вся геометрия и вся арифметика углов.
-export function createNav({ scene, world, player, navEl, arrowEl, navText, cpHintEl }) {
+export function createNav({ scene, world: worldIn, player, navEl, arrowEl, navText, cpHintEl }) {
+  // world подменяется при переходе через портал — поэтому let, а не параметр
+  let world = worldIn;
   const ringGeo = new THREE.TorusGeometry(1.5, 0.08, 8, 28);
   const beaconGeo = new THREE.CylinderGeometry(0.5, 0.5, 60, 10, 1, true);
   const beaconMat = new THREE.MeshBasicMaterial({
@@ -60,5 +62,8 @@ export function createNav({ scene, world, player, navEl, arrowEl, navText, cpHin
     cpHintEl.classList.remove('hidden');
   }
 
-  return { buildRings, markPassed, updateNav };
+  // другой мир: кольца строятся заново по его чекпоинтам
+  const setWorld = (w) => { world = w; buildRings(); };
+
+  return { buildRings, markPassed, updateNav, setWorld };
 }

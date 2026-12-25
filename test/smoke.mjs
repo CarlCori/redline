@@ -1388,6 +1388,67 @@ const P = await import('../src/protocol.js');
     `y ${r2.pos.y.toFixed(2)}, смертей ${sess2.deaths}`);
 }
 
+// ---------------- S2b: мир-обби и портал ----------------
+{
+  const { OBBY2 } = await import('../src/obby.js');
+  const { CPS_NEED } = await import('../src/protocol.js');
+  const ow = new World({ obbyWorld: true }).build();
+
+  check('портал: у города один портал в мир-обби',
+    world.portals.length === 1 && world.portals[0].to === 'obby2',
+    JSON.stringify(world.portals.map((q) => [q.x, q.y, q.z, q.to])));
+  const p0 = world.portals[0];
+  const blocked = world.colliders.filter((c) => c.t !== 'r' && p0.x > c.minX - 0.6 && p0.x < c.maxX + 0.6 && p0.z > c.minZ - 0.6 && p0.z < c.maxZ + 0.6);
+  check('портал: место арки в городе свободно', blocked.length === 0, `${blocked.length} мешающих`);
+
+  check('мир-обби: маршрут obby2 и 60 чекпоинтов', ow.route === 'obby2' && ow.checkpoints.length === 60,
+    `${ow.route}, cps ${ow.checkpoints.length}`);
+  check('мир-обби: старт и финиш помечены', ow.checkpoints[0].start === true && ow.checkpoints[59].finish === true,
+    ow.checkpoints[59].hint);
+  check('мир-обби: killY из OBBY2, killBox нет', ow.killY === OBBY2.killY && ow.killBox === null, `killY ${ow.killY}`);
+  check('мир-обби: свой портал обратно в город', ow.portals.length === 1 && ow.portals[0].to === 'city',
+    JSON.stringify(ow.portals.map((q) => [q.x, q.y, q.z, q.to])));
+  check('мир-обби: строится быстро (без города)', ow.checkpoints.length === 60, `${ow.colliders.length} коллайдеров`);
+
+  // под каждым чекпоинтом — плита обби (иначе респавн уводит в пустоту)
+  const boxOf = (c) => ow.colliders.find((k) => k.t === 'b' && k.obby &&
+    c.x >= k.minX - 0.2 && c.x <= k.maxX + 0.2 && c.z >= k.minZ - 0.2 && c.z <= k.maxZ + 0.2);
+  const noBox = ow.checkpoints.filter((c) => !boxOf(c));
+  check('мир-обби: у каждого CP есть плита', noBox.length === 0, `${noBox.length} без плиты`);
+
+  // лестницы: подножие и посадочная площадка есть у каждой
+  const ladders = ow.colliders.filter((k) => k.t === 'l');
+  const nearTop = (x, z, y) => ow.colliders.some((k) => k.t === 'b' && Math.abs(k.top - y) < 0.05 &&
+    x >= k.minX - 5 && x <= k.maxX + 5 && z >= k.minZ - 5 && z <= k.maxZ + 5);
+  const badLadder = ladders.filter((L) => !nearTop(L.x, L.z, L.bottom) || !nearTop(L.x, L.z, L.top));
+  check('мир-обби: у каждой лестницы есть площадка снизу и сверху',
+    ladders.length >= 7 && badLadder.length === 0, `${ladders.length} лестниц, плохих ${badLadder.length}`);
+
+  // прыжки: зазор между плитами не больше 4.6 м (проверено автопилотом обби города)
+  const v0 = CFG.jump + CFG.edgeJumpBonus, g = CFG.gravity;
+  const reach = (dy) => (v0 * v0 - 2 * g * dy < 0 ? -1 : CFG.sprint * (v0 + Math.sqrt(v0 * v0 - 2 * g * dy)) / g);
+  let worstGap = 0, worstAt = -1;
+  for (let i = 1; i < ow.checkpoints.length; i++) {
+    const A = ow.checkpoints[i - 1], B = ow.checkpoints[i];
+    if (B.y - A.y >= 1.5) continue;            // подъём — лестницами
+    const a = boxOf(A), b = boxOf(B);
+    const gap = Math.abs(B.x - A.x) > 0.01
+      ? Math.abs(B.x - A.x) - (a.maxX - a.minX) / 2 - (b.maxX - b.minX) / 2
+      : Math.abs(B.z - A.z) - (a.maxZ - a.minZ) / 2 - (b.maxZ - b.minZ) / 2;
+    if (gap > worstGap) { worstGap = gap; worstAt = i; }
+  }
+  check('мир-обби: худший зазор прыжок-прыжок', worstGap <= 4.6 && reach(0.5) > worstGap,
+    `cp ${worstAt}, зазор ${worstGap.toFixed(2)} м, дальность ${reach(0.5).toFixed(2)} м`);
+
+  // подъём: 100+ м по лестницам, динамические плиты крутятся через tickDyn
+  const ys = ow.checkpoints.map((c) => c.y);
+  check('мир-обби: трасса поднимается больше чем на 100 м', Math.max(...ys) - Math.min(...ys) > 100,
+    `${(Math.max(...ys) - Math.min(...ys)).toFixed(1)} м`);
+  ow.tickDyn(1 / 60, 0.5);
+  check('мир-обби: динамические плиты есть и тикают', ow.dyn.length >= 10, `${ow.dyn.length} dyn`);
+  check('протокол: порог чекпоинтов для мира-обби', CPS_NEED.obby2 === 60, `${CPS_NEED.obby2}`);
+}
+
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 

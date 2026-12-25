@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CITY_HALF, CELL, CELLS, PLAZA_CELL, OBBY_CELL, drawCityMap } from './mapdata.js';
-import { OBBY, buildObby } from './obby.js';
+import { OBBY, buildObby, OBBY2, buildObbyWorld, makePortal } from './obby.js';
 
 // ---------------------------------------------------------------------------
 // Город 2x2 км: кварталы 125 м (дорога 15 м + блок 110 м), от 1-этажных домов
@@ -86,8 +86,12 @@ function scaleBoxUVs(geo, w, h, d, offU = 0, offV = 0) {
 }
 
 export class World {
-  constructor() {
+  // opts.obbyWorld — отдельный мир за порталом: без города, лава везде (S2b)
+  constructor(opts = {}) {
+    this.obbyWorld = !!opts.obbyWorld;
     this.group = new THREE.Group();
+    this.portals = [];     // арки: вход в мир-обби и выход обратно
+    this.spinners = [];    // меши, которые крутятся каждый кадр (диск портала)
     this.colliders = [];
     this.dyn = [];          // динамические платформы обби: мигание и движение
     this.killY = null;      // ниже этой высоты — смерть (только у обби)
@@ -123,6 +127,7 @@ export class World {
   build() {
     _mapSeed = getSeed();
     this._initBuckets();
+    if (this.obbyWorld) return this._buildObbyWorld();
     this._pickParks();
     this._ground();
     this._city();
@@ -265,6 +270,7 @@ export class World {
         if (c.mesh) { c.mesh.position.x = nx; c.mesh.position.z = nz; }
       }
     }
+    for (const d of this.spinners) d.rotation.z += dt * 0.9;   // диск портала
   }
 
   query(minX, minZ, maxX, maxZ) {
@@ -703,8 +709,23 @@ export class World {
     this.courseRoute = this.checkpoints;
   }
 
+  // мир-обби: своя трасса, лава повсюду, города нет
+  _buildObbyWorld() {
+    this.obby2Route = buildObbyWorld(this);   // свой портал на входе уже внутри
+    this.setRoute('obby2');
+    this._buildGrid();
+    return this;
+  }
+
   setRoute(name) {
     this.route = name;
+    if (this.obbyWorld) {
+      this.checkpoints = this.obby2Route;
+      this.killY = OBBY2.killY;
+      this.killBox = null;      // лава под всей ареной, «безопасного подхода» нет
+      this.resetCourse();
+      return this;
+    }
     this.checkpoints = name === 'roofs' ? this.roofRoute
       : (name === 'obby' && this.obbyRoute ? this.obbyRoute : this.courseRoute);
     this.killY = name === 'obby' ? OBBY.killY : null;
@@ -717,6 +738,8 @@ export class World {
   // обби-квартал: полоса препятствий в своей клетке города (координаты — из OBBY)
   _obby() {
     this.obbyRoute = buildObby(this);
+    // портал в мир-обби: на улице у входа в обби-квартал (западнее рампы)
+    makePortal(this, 243, 0, 181, 0, 'obby2', ['ПОРТАЛ', '→ мир-обби', 'жми E']);
   }
 
   // пройден ли следующий чекпоинт курса
