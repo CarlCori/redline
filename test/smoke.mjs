@@ -1453,6 +1453,103 @@ const P = await import('../src/protocol.js');
   check('протокол: порог чекпоинтов для мира-обби', CPS_NEED.obby2 === 60, `${CPS_NEED.obby2}`);
 }
 
+// ---------- S3.1: пожарные лестницы ----------
+{
+  setSeed(12345);
+  const w = new World().build();
+  const esc = w.escapes;
+  check('пожарки: на сиде 12345 есть хотя бы одна', esc.length >= 1, `${esc.length} шт.`);
+  check('пожарки: не больше 40 на город', esc.length <= 40, `${esc.length} шт.`);
+  let rails = 0, maxPlats = 0, short = 0, want = 0;
+  for (const e of esc) {
+    maxPlats = Math.max(maxPlats, e.plats);
+    if (e.plats < 2) short++;
+    want += e.plats;
+  }
+  rails = w._rails.length;
+  check('пожарки: площадок не больше 10 на одну', maxPlats <= 10, `максимум ${maxPlats}`);
+  check('пожарки: у каждой хотя бы 2 площадки', short === 0, `коротких ${short}`);
+  check('пожарки: решётчатые площадки и поручни построены', w._plats.length >= want && rails >= want,
+    `площадок ${w._plats.length}/${want}, поручней ${rails}`);
+
+  // площадки прижаты к фасаду: центр не дальше 1.3 м от стены, толщина 0.08 м
+  let offWall = 0;
+  for (const p of w._plats) if (Math.abs(p.sy - 0.08) > 1e-6) offWall++;
+  for (const e of esc) {
+    const near = w._plats.filter((p) => Math.abs(p.x - e.x) < e.w / 2 + 3 && Math.abs(p.z - e.z) < e.d / 2 + 3);
+    for (const p of near) {
+      const out = Math.max(Math.abs(p.x - e.x) - e.w / 2, Math.abs(p.z - e.z) - e.d / 2);
+      if (out > 1.3) offWall++;
+    }
+  }
+  check('пожарки: площадки прижаты к фасаду (выступ ≤ 1.3 м)', offWall === 0, `оторванных ${offWall}`);
+
+  // марши: уклон не круче 1.0, ширина 1 м, металл, все в сетке запросов
+  const ramps = w.colliders.filter((c) => c.t === 'r' && c.esc !== undefined);
+  let badSlope = 0;
+  for (const c of ramps) {
+    const len = c.axis === 'x' ? c.maxX - c.minX : c.maxZ - c.minZ;
+    const wid = c.axis === 'x' ? c.maxZ - c.minZ : c.maxX - c.minX;
+    if (Math.abs(c.y1 - c.y0) / len > 1.001) badSlope++;
+    if (Math.abs(wid - 1) > 0.01) badSlope++;
+    if (c.surf !== 'metal') badSlope++;
+  }
+  check('пожарки: марши — уклон ≤ 1.0, ширина 1 м, металл', badSlope === 0, `${ramps.length} маршей, плохих ${badSlope}`);
+  check('пожарки: марши попадают в сетку запросов', ramps.length > 0 && ramps.every((c) => [...w.query(c.x - 1, c.z - 1, c.x + 1, c.z + 1)].some((k) => k === c)),
+    `${ramps.length} маршей`);
+
+  // здания с трубой/точкой маршрута крыш пожарку не получают
+  const onRoute = w.roofRoute.filter((p) => p.start !== true);
+  let clash = 0;
+  for (const e of esc) {
+    for (const p of onRoute) {
+      if (Math.abs(p.x - e.x) < e.w / 2 + 2 && Math.abs(p.z - e.z) < e.d / 2 + 2) clash++;
+    }
+  }
+  check('пожарки: не ставятся на здания маршрута крыш', clash === 0, `пересечений ${clash}`);
+
+  // физика: пешком залезть на 3-ю площадку и съехать на землю
+  const e0 = esc[0];
+  const rs = w.colliders.filter((c) => c.t === 'r' && c.esc === 0);
+  const low = rs.find((c) => Math.min(c.y0, c.y1) === 0);
+  check('пожарки: есть нижний марш от земли', !!low, `маршей ${rs.length}`);
+  if (low) {
+    const up = low.y1 > low.y0;
+    const mk2 = (keys = {}) => ({ isDown: (c) => !!keys[c], consume: () => false });
+    const p = new Player(w, mk2());
+    let sx, sz, yaw;
+    if (low.axis === 'x') { sx = up ? low.minX + 0.15 : low.maxX - 0.15; sz = (low.minZ + low.maxZ) / 2; yaw = up ? -Math.PI / 2 : Math.PI / 2; }
+    else { sz = up ? low.minZ + 0.15 : low.maxZ - 0.15; sx = (low.minX + low.maxX) / 2; yaw = up ? Math.PI : 0; }
+    p.pos.set(sx, w.rampAt(low, sx, sz) + 0.05, sz); p.vel.set(0, 0, 0); p.state = 'ground'; p.grounded = true; p.yaw = yaw;
+    let maxY = 0;
+    for (let i = 0; i < 240; i++) { p.update(1 / 60, mk2({ KeyW: true, ShiftLeft: true })); maxY = Math.max(maxY, p.pos.y); }
+    check('пожарки: пешком залезть выше 9 м (3-я площадка)', maxY >= 9, `подъём ${maxY.toFixed(1)} м`);
+
+    // съезд с 2-й площадки на землю: лента идёт вдоль фасада, вниз — от верха марша
+    const e0 = esc[0];
+    const hd0 = e0.d / 2, hw0 = e0.w / 2;
+    const P0 = (a, off) => (e0.dir === 0 ? { x: e0.x + a, z: e0.z + hd0 + off }
+      : e0.dir === 1 ? { x: e0.x - a, z: e0.z - hd0 - off }
+      : e0.dir === 2 ? { x: e0.x + hw0 + off, z: e0.z + a }
+      : { x: e0.x - hw0 - off, z: e0.z - a });
+    const YAW0 = [Math.PI / 2, -Math.PI / 2, 0, Math.PI];
+    const sp = P0(e0.A0 + 2 * e0.FLOOR, 1.7);
+    const dn = new Player(w, mk2());
+    dn.pos.set(sp.x, e0.RISE * 2 + 0.15, sp.z); dn.vel.set(0, 0, 0); dn.state = 'ground'; dn.grounded = true;
+    dn.yaw = YAW0[e0.dir];
+    let hitC = false, sp2 = 0;
+    for (let i = 0; i < 300; i++) {
+      const fire = !hitC && dn.state === 'ground' && dn._horizLen() > 4.5;
+      if (fire) hitC = true;
+      const inp = { isDown: (c) => c === 'KeyW' || c === 'ShiftLeft', consume: (c) => c === 'KeyC' && fire };
+      dn.update(1 / 60, inp);
+      sp2 = Math.max(sp2, dn._horizLen());
+    }
+    check('пожарки: съезд с 2-й площадки до земли', dn.pos.y <= 1.5, `финал y=${dn.pos.y.toFixed(1)} м`);
+    check('пожарки: подкат на спуске разгоняет', hitC && sp2 >= 10, `v=${sp2.toFixed(1)} м/с, C=${hitC}`);
+  }
+}
+
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 

@@ -197,7 +197,7 @@ function checkSeed(seed) {
 
   // I12 — декор на кровлях стоит на кровле
   for (const c of C) {
-    if (c.t === 'b' && !c.roof && !c.obby && c.bottom > 5 && c.maxX - c.minX <= 4 && c.maxZ - c.minZ <= 4) {
+    if (c.t === 'b' && !c.roof && !c.obby && c.esc === undefined && c.bottom > 5 && c.maxX - c.minX <= 4 && c.maxZ - c.minZ <= 4) {
       const r = roofs.find((r) => c.minX >= r.minX - 0.01 && c.maxX <= r.maxX + 0.01 && c.minZ >= r.minZ - 0.01 && c.maxZ <= r.maxZ + 0.01 && Math.abs(r.top - c.bottom) < 0.05);
       if (r) st.props++; else add(seed, 'I12', `венткоробка (${c.minX.toFixed(1)},${c.minZ.toFixed(1)}) bottom=${c.bottom.toFixed(2)}: нет кровли под ней`);
     } else if (c.t === 'c' && c.r < 0.3 && c.bottom > 5) {

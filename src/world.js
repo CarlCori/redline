@@ -103,6 +103,10 @@ export class World {
     this.grid = new Map();
     this.cellSize = 50;
     this._slabs = [];
+    this._escCands = [];  // фасады высоток под пожарные лестницы
+    this._plats = [];     // площадки пожарок (визуал — решётка)
+    this._rails = [];     // поручни: только вид, без коллайдеров
+    this.escapes = [];    // метаданные пожарок — для тестов
     this._trunks = [];
     this._canopies = [];
     this._tallBuildings = [];
@@ -137,8 +141,11 @@ export class World {
     this._instancing();
     this._mergeBuildings();
     this._mergeStatic();
-    this._buildGrid();
     this._buildRoutes();
+    this._fireEscapes();       // нужны точки roofRoute — после _buildRoutes()
+    this._buildGrid();         // сетка запросов — после всех коллайдеров
+    this._instancingEscapes();
+    return this;
     return this;
   }
 
@@ -156,7 +163,9 @@ export class World {
   // ---------------- коллизии ----------------
 
   addBox(minX, minZ, maxX, maxZ, top, bottom = 0, surf = 'asphalt') {
-    this.colliders.push({ t: 'b', minX, minZ, maxX, maxZ, bottom, top, surf });
+    const c = { t: 'b', minX, minZ, maxX, maxZ, bottom, top, surf };
+    this.colliders.push(c);
+    return c;                    // созданный коллайдер — чтобы помечать свои (например, esc)
   }
 
   addCylinder(x, z, r, top, bottom = 0, surf = 'asphalt') {
@@ -221,6 +230,7 @@ export class World {
 
   _buildGrid() {
     const cs = this.cellSize;
+    this.grid.clear();          // идемпотентно: вызов повторяется после новых коллайдеров
     for (let i = 0; i < this.colliders.length; i++) {
       const c = this.colliders[i];
       const x0 = Math.floor(c.minX / cs), x1 = Math.floor(c.maxX / cs);
@@ -396,6 +406,7 @@ export class World {
     if (h > 35) {
       this._tallBuildings.push({ x, z, top: h, hw: w / 2, hd: d / 2 });
     }
+    if (h >= 28 && h <= 96) this._escCands.push({ x, z, w, d, h }); // 9-32 этажа
     if (h >= 6) {
       this._zipAnchors.push({ x, z, top: h, hw: w / 2, hd: d / 2 });
     }
@@ -1047,6 +1058,124 @@ export class World {
   }
 
   // ---------------- инстансинг уступов/деревьев ----------------
+
+  // решётка пожарок: canvas 64x64, диагональные штрихи — без файлов
+  _gratingMat() {
+    if (this._platMat) return this._platMat;
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = '#3a3f45'; g.fillRect(0, 0, 64, 64);
+    g.strokeStyle = '#23272b'; g.lineWidth = 2;
+    for (let i = -64; i < 128; i += 8) {
+      g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 64, 64); g.stroke();
+      g.beginPath(); g.moveTo(i + 64, 0); g.lineTo(i, 64); g.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    this._platMat = new THREE.MeshLambertMaterial({ map: tex });
+    return this._platMat;
+  }
+
+  // сторона фасада занята трубой (лип-граб) — берём следующую по кругу
+  _escSideBusy(b, dir) {
+    const hw = b.w / 2, hd = b.d / 2;
+    const px = dir === 2 ? b.x + hw : dir === 3 ? b.x - hw : b.x;
+    const pz = dir === 0 ? b.z + hd : dir === 1 ? b.z - hd : b.z;
+    for (const c of this.colliders) {
+      if (c.t !== 'l') continue;
+      if (Math.abs(c.x - px) < 2.0 && Math.abs(c.z - pz) < 2.0) return true;
+    }
+    return false;
+  }
+
+  // здание уже имеет способ подъёма (труба) или точку маршрута крыш — не трогаем
+  _escBlocked(b) {
+    for (const c of this.colliders) {
+      if (c.t !== 'l') continue;
+      if (Math.abs(c.x - b.x) <= b.w / 2 + 0.6 && Math.abs(c.z - b.z) <= b.d / 2 + 0.6) return true;
+    }
+    for (const p of this.roofRoute) {
+      if (Math.abs(p.x - b.x) <= b.w / 2 + 2 && Math.abs(p.z - b.z) <= b.d / 2 + 2) return true;
+    }
+    return false;
+  }
+
+  // пожарные лестницы: честный подъём по фасаду без воллрана (~20% высоток 28-96 м)
+  // Марш идёт снаружи площадки (вылет 1.2...2.2 м) — иначе он упирается в плиту
+  // следующей площадки. Шаг по фасаду = длина марша (3.0 м), перепад = этаж (3 м),
+  // уклон 1.0. Максимум 10 площадок и 40 пожарок на город.
+  _fireEscapes() {
+    const FLOOR = 3.2;   // шаг по фасаду = длина марша
+    const RISE = 3.0;    // перепад между площадками: уклон 0.94, всегда < 1.0
+    let made = 0;
+    for (const b of this._escCands) {
+      if (made >= 40) break;
+      if (this._escBlocked(b)) continue;
+      if (rnd() > 0.2) continue;                  // ~20% доступных фасадов
+      let dir = -1;
+      const start = Math.floor(rnd() * 4);        // сторону — со своей, далее по кругу
+      for (let k = 0; k < 4; k++) {
+        const d2 = (start + k) % 4;
+        if (!this._escSideBusy(b, d2)) { dir = d2; break; }
+      }
+      if (dir < 0) continue;
+      const span = dir < 2 ? b.w : b.d;
+      const n = Math.min(10, Math.floor((span - 3.2) / FLOOR), Math.floor((b.h - 2.4) / RISE));
+      if (n < 2) continue;
+      const hw = b.w / 2, hd = b.d / 2;
+      const P = (a, off) => (dir === 0 ? { x: b.x + a, z: b.z + hd + off }
+        : dir === 1 ? { x: b.x - a, z: b.z - hd - off }
+        : dir === 2 ? { x: b.x + hw + off, z: b.z + a }
+        : { x: b.x - hw - off, z: b.z - a });
+      const ax = dir < 2 ? 'x' : 'z';
+      const back = dir === 1 || dir === 3;   // ось идёт против a — y0/y1 меняются местами
+      const A0 = -(n * FLOOR) / 2 + 1.6;    // лента центрируется по фасаду
+      const box = (a0, a1, off0, off1, top) => {   // площадка: 3.2 м вдоль фасада, вылет 0...1.2
+        const p0 = P(a0, off0), p1 = P(a1, off1);
+        const pc = this.addBox(Math.min(p0.x, p1.x), Math.min(p0.z, p1.z),
+          Math.max(p0.x, p1.x), Math.max(p0.z, p1.z), top, top - 0.08, 'metal');
+        pc.esc = made;                 // площадка пожарки: не кровельный декор
+        const q = P((a0 + a1) / 2, (off0 + off1) / 2);
+        this._plats.push({ x: q.x, y: top - 0.04, z: q.z, sx: dir < 2 ? a1 - a0 : off1 - off0, sy: 0.08, sz: dir < 2 ? off1 - off0 : a1 - a0 });
+        this._rails.push({ x: P((a0 + a1) / 2, off1 - 0.03).x, y: top + 0.5, z: P((a0 + a1) / 2, off1 - 0.03).z,
+          sx: dir < 2 ? a1 - a0 : 0.05, sy: 1.0, sz: dir < 2 ? 0.05 : a1 - a0 });
+      };
+      const march = (a0, a1, ya, yb) => {   // марш: 1.0 м по вылету, уклон <= 1.0
+        const p0 = P(a0, 1.2), p1 = P(a1, 2.2);
+        const c = this.addRamp(Math.min(p0.x, p1.x), Math.min(p0.z, p1.z),
+          Math.max(p0.x, p1.x), Math.max(p0.z, p1.z),
+          back ? yb : ya, back ? ya : yb, ax, 'metal');
+        c.esc = made;
+      };
+      // марши образуют непрерывную ленту: подъём одним W, съезд — подкатом вниз
+      for (let k = 0; k < n; k++) {
+        march(A0 + k * FLOOR, A0 + (k + 1) * FLOOR, RISE * k, RISE * (k + 1));
+        box(A0 + (k + 1) * FLOOR - 1.6, A0 + (k + 1) * FLOOR + 1.6, 0, 1.2, RISE * (k + 1));
+      }
+      this.escapes.push({ x: b.x, z: b.z, w: b.w, d: b.d, h: b.h, dir, plats: n, top: RISE * n, A0, FLOOR, RISE });
+      made++;
+    }
+  }
+
+  // площадки пожарок (решётка) и поручни — два инстанс-меша на весь город
+  _instancingEscapes() {
+    if (!this._plats.length) return;
+    const m = new THREE.Matrix4();
+    const pm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), this._gratingMat(), this._plats.length);
+    this._plats.forEach((q, i) => {
+      m.makeScale(q.sx, q.sy, q.sz); m.setPosition(q.x, q.y, q.z); pm.setMatrixAt(i, m);
+    });
+    pm.instanceMatrix.needsUpdate = true;
+    this.group.add(pm);
+    const rm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshLambertMaterial({ color: 0x23272b }), this._rails.length);
+    this._rails.forEach((q, i) => {
+      m.makeScale(q.sx, q.sy, q.sz); m.setPosition(q.x, q.y, q.z); rm.setMatrixAt(i, m);
+    });
+    rm.instanceMatrix.needsUpdate = true;
+    this.group.add(rm);
+  }
 
   _instancing() {
     const slabMat = new THREE.MeshLambertMaterial({ color: 0x6f7378 });
