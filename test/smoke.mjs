@@ -573,6 +573,10 @@ check('позиция конечна', Number.isFinite(p.pos.x) && Number.isFini
   check('клавиша 1 возвращает курс', s.routeKeys(consume) && w.route === 'course' && w.checkpoints.length === 9,
     `route ${w.route}, cp ${w.checkpoints.length}`);
   check('повторное нажатие без события не срабатывает', !s.routeKeys(consume));
+  pressed.add('Digit3');
+  check('клавиша 3 ставит обби', s.routeKeys(consume) && w.route === 'obby' && w.checkpoints.length === 25,
+    `route ${w.route}, cp ${w.checkpoints.length}`);
+  pressed.add('Digit1'); s.routeKeys(consume); // дальше тесты идут по курсу
 
   // таймер: стоит на паузе, стартует при уходе со старта, замирает на паузе
   s.reset(); // как при загрузке: игрок на стартовой точке
@@ -822,7 +826,7 @@ function honestReach(w) {
     !P.saneState({ x: NaN, y: 0, z: 0 }) && !P.saneState({ x: 9999, y: 0, z: 0 }) && !P.saneState({ x: 1, y: -9, z: 0 })
     && P.saneState({ x: 1, y: 2, z: 3, spd: 40 }), '');
   check('скорость зипа клампится, а не отбрасывается',
-    P.clampSpeed(67) === 67 && P.clampSpeed(500) === 80 && P.clampSpeed('abc') === 0 && P.CPS_NEED.course === 9 && P.CPS_NEED.roofs === 8, '');
+    P.clampSpeed(67) === 67 && P.clampSpeed(500) === 80 && P.clampSpeed('abc') === 0 && P.CPS_NEED.course === 9 && P.CPS_NEED.roofs === 8 && P.CPS_NEED.obby === 25, '');
   check('короткий забег не засчитывается', !P.saneRun(1000) && P.saneRun(30000), '');
   check('рекорды сортируются по времени',
     P.sortRecords([{ ms: 90, cps: 5 }, { ms: 60, cps: 5 }, { ms: 60, cps: 9 }])[0].ms === 60, '');
@@ -1305,8 +1309,10 @@ const P = await import('../src/protocol.js');
   q.pos.set(rp.minX + 0.5, rp.y0 + 0.2, (rp.minZ + rp.maxZ) / 2);
   q.vel.set(0, 0, 0); q.grounded = true; q.state = 'ground';
   q.yaw = -Math.PI / 2; // вперёд вдоль +x — по рампе вверх
-  for (let i = 0; i < 240; i++) q.update(1 / 60, makeInput({ KeyW: true }));
-  check('рампа: подъём без прыжка', q.pos.y > rp.y1 - 0.6 && q.pos.x > rp.maxX - 1.5,
+  // останавливаемся на вершине: за рампой в обби идёт лавовая пропасть
+  let top = false;
+  for (let i = 0; i < 240 && !top; i++) { q.update(1 / 60, makeInput({ KeyW: true })); if (q.pos.x >= rp.maxX - 0.3) top = true; }
+  check('рампа: подъём без прыжка', top && q.pos.y > rp.y1 - 0.6,
     `y ${q.pos.y.toFixed(2)} (цель ${rp.y1}), x ${q.pos.x.toFixed(1)}`);
 
   // R2: динамические коллайдеры

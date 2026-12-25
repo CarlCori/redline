@@ -154,6 +154,17 @@ function checkSeed(seed) {
       if (Math.abs(z.bIn.y - 0.05) > 0.02) add(seed, 'I6', `${tag} (курс): приземление не на земле (y ${z.bIn.y.toFixed(2)})`);
       continue;
     }
+    if (z.obby) {
+      // обби-зип: якоря на плитах квартала, а не на кровлях города
+      const onPlat = (px, pz, top) => C.some((c) => c.t === 'b' && px > c.minX - 0.01 && px < c.maxX + 0.01 &&
+        pz > c.minZ - 0.01 && pz < c.maxZ + 0.01 && Math.abs(c.top - top) < 0.06);
+      if (!onPlat(z.a.x, z.a.z, z.aTop) || !onPlat(z.b.x, z.b.z, z.bTop)) add(seed, 'I5', `${tag} (обби): якорь не над плитой`);
+      if (Math.abs(z.a.y - (z.aTop + POLE)) > 0.03 || Math.abs(z.b.y - (z.bTop + POLE)) > 0.03) add(seed, 'I5', `${tag} (обби): якорь не на верху стойки (+${POLE})`);
+      if (!(z.a.y > z.b.y + 0.5)) add(seed, 'I7', `${tag} (обби): не под гору (${z.a.y.toFixed(1)} → ${z.b.y.toFixed(1)})`);
+      if (Math.abs(z.len - z.a.distanceTo(z.b)) > 0.05 || Math.abs(z.dir.length() - 1) > 0.01 || z.dir.y >= 0) add(seed, 'I7', `${tag} (обби): len/dir не согласованы`);
+      if (Math.abs(z.aIn.y - (z.aTop + 0.05)) > 0.02 || Math.abs(z.bIn.y - (z.bTop + 0.05)) > 0.02) add(seed, 'I6', `${tag} (обби): точка входа не на плите`);
+      continue;
+    }
     const ra = roofs.find((r) => inRect(r, z.a.x, z.a.z) && Math.abs(r.top - z.aTop) < EPS);
     const rb = roofs.find((r) => inRect(r, z.b.x, z.b.z) && Math.abs(r.top - z.bTop) < EPS);
     if (!ra || !rb) { add(seed, 'I5', `${tag}: конец троса не над кровлей (a=${!!ra}, b=${!!rb})`); continue; }
@@ -186,7 +197,7 @@ function checkSeed(seed) {
 
   // I12 — декор на кровлях стоит на кровле
   for (const c of C) {
-    if (c.t === 'b' && !c.roof && c.bottom > 5 && c.maxX - c.minX <= 4 && c.maxZ - c.minZ <= 4) {
+    if (c.t === 'b' && !c.roof && !c.obby && c.bottom > 5 && c.maxX - c.minX <= 4 && c.maxZ - c.minZ <= 4) {
       const r = roofs.find((r) => c.minX >= r.minX - 0.01 && c.maxX <= r.maxX + 0.01 && c.minZ >= r.minZ - 0.01 && c.maxZ <= r.maxZ + 0.01 && Math.abs(r.top - c.bottom) < 0.05);
       if (r) st.props++; else add(seed, 'I12', `венткоробка (${c.minX.toFixed(1)},${c.minZ.toFixed(1)}) bottom=${c.bottom.toFixed(2)}: нет кровли под ней`);
     } else if (c.t === 'c' && c.r < 0.3 && c.bottom > 5) {

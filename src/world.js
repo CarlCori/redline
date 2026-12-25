@@ -233,6 +233,7 @@ export class World {
   // динамическая платформа: kind 'blink' (вкл/выкл) или 'move' (ездит по синусу)
   addDyn(c, dyn) {
     const d = { ...dyn, c, hw: (c.maxX - c.minX) / 2, hd: (c.maxZ - c.minZ) / 2 };
+    c.dyn = d; // ссылка назад: потребители видят, что коллайдер динамический
     this.dyn.push(d);
     return d;
   }

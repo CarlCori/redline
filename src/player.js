@@ -381,6 +381,9 @@ export class Player {
       }
     }
 
+    // соскальзывание с рампы в воздухе: тяга вниз по уклону (иначе скорость не растёт)
+    if (this.vel.y <= 0.5 && this._rampUnder(true)) this._rampPull(dt);
+
     this._moveAndCollide(dt);
 
     // забег по стене: нужен явный нажим в стену
@@ -875,9 +878,12 @@ export class Player {
       }
       if (c.t === 'r') {
         const surf = this._rampSurface(c);
-        if (this.pos.y >= surf - 0.35) continue;            // стоим на рампе
+        // рампа — пол только под своей проекцией: сетка отдаёт и далёкие рампы
+        const onR = this.pos.x > c.minX - 0.4 && this.pos.x < c.maxX + 0.4 &&
+          this.pos.z > c.minZ - 0.4 && this.pos.z < c.maxZ + 0.4;
+        if (onR && this.pos.y >= surf - 0.35) continue;     // стоим на рампе
         // шаг вверх по рампе: допуск пропорционален смещению за кадр
-        if (this.grounded && surf - this.pos.y <= 0.35 + Math.abs(dx) * 1.5) { this.pos.y = surf; continue; }
+        if (onR && this.grounded && surf - this.pos.y <= 0.35 + Math.abs(dx) * 1.5) { this.pos.y = surf; continue; }
         if (!this._overlapY(c)) continue;
         if (this.pos.x + CFG.radius > c.minX && this.pos.x - CFG.radius < c.maxX &&
             this.pos.z + CFG.radius > c.minZ && this.pos.z - CFG.radius < c.maxZ) {
@@ -960,8 +966,10 @@ export class Player {
       }
       if (c.t === 'r') {
         const surf = this._rampSurface(c);
-        if (this.pos.y >= surf - 0.35) continue;            // стоим на рампе
-        if (this.grounded && surf - this.pos.y <= 0.35 + Math.abs(dz) * 1.5) { this.pos.y = surf; continue; }
+        const onR = this.pos.x > c.minX - 0.4 && this.pos.x < c.maxX + 0.4 &&
+          this.pos.z > c.minZ - 0.4 && this.pos.z < c.maxZ + 0.4;
+        if (onR && this.pos.y >= surf - 0.35) continue;     // стоим на рампе
+        if (onR && this.grounded && surf - this.pos.y <= 0.35 + Math.abs(dz) * 1.5) { this.pos.y = surf; continue; }
         if (!this._overlapY(c)) continue;
         if (this.pos.x + CFG.radius > c.minX && this.pos.x - CFG.radius < c.maxX &&
             this.pos.z + CFG.radius > c.minZ && this.pos.z - CFG.radius < c.maxZ) {
@@ -992,13 +1000,16 @@ export class Player {
   _rampSurface(c) { return this.world.rampAt(c, this.pos.x, this.pos.z); }
 
   // рампа, на которой стоим (если стоит)
-  _rampUnder() {
+  _rampUnder(air = false) {
     const R2 = CFG.radius;
+    // в воздухе тяга работает, пока скат ещё рядом: на скорости игрок «летит» над рампой
+    const hi = air ? 0.6 : 0.35;
+    const lo = air ? 1.4 : 0.4;
     for (const c of this.world.query(this.pos.x - R2, this.pos.z - R2, this.pos.x + R2, this.pos.z + R2)) {
       if (c.t !== 'r') continue;
       if (!this._overlapXZ(c, 0.1)) continue;
       const surf = this._rampSurface(c);
-      if (surf <= this.pos.y + 0.35 && surf > this.pos.y - 0.4) return c;
+      if (surf <= this.pos.y + hi && surf > this.pos.y - lo) return c;
     }
     return null;
   }
@@ -1011,7 +1022,7 @@ export class Player {
     const k = Math.abs(c.y1 - c.y0) / Math.max(0.001, len);
     if (k < 0.02) return;
     const sign = Math.sign(c.y0 - c.y1); // вниз от вершины к низу
-    const a = CFG.gravity * 0.9 * k / Math.sqrt(1 + k * k);
+    const a = CFG.gravity * 1.15 * k / Math.sqrt(1 + k * k);
     if (c.axis === 'x') this.vel.x += sign * a * dt;
     else this.vel.z += sign * a * dt;
   }

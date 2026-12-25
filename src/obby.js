@@ -66,7 +66,8 @@ export function buildObby(world) {
 
   // плита-платформа: обычный бокс (без roof:true), сверху y
   const plat = (cx, cz, w, d, y, m, opts = {}) => {
-    const c = { t: 'b', minX: cx - w / 2, minZ: cz - d / 2, maxX: cx + w / 2, maxZ: cz + d / 2, top: y, bottom: y - 0.45, surf: 'concrete' };
+    // obby: метка уровня — чтобы проверка декора кровель не приняла плиту за венткоробку
+    const c = { t: 'b', minX: cx - w / 2, minZ: cz - d / 2, maxX: cx + w / 2, maxZ: cz + d / 2, top: y, bottom: y - 0.45, surf: 'concrete', obby: true };
     world.colliders.push(c);
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.45, d), m);
     mesh.position.set(cx, y - 0.225, cz);
@@ -193,10 +194,10 @@ export function buildObby(world) {
 
   // «покатайся»: подъём-рампа с южного бортика и горка вниз
   plat(298, 146, 4, 4, 3.0, M.plat, { cp: false });
-  world.addRamp(300, 145, 312, 151, 3.0, 8.0, 'x');
-  plat(315, 148, 4, 4, 8.0, M.plat, { cp: false, hint: 'Горка: съезжай на подкате (C)' });
-  world.addRamp(300, 152, 312, 157, 2.6, 8.0, 'x'); // высокая к площадке 8 м, съезжаем вниз
-  plat(297, 154.5, 4, 4, 2.6, M.plat, { cp: false });
+  world.addRamp(294, 145, 312, 151, 3.0, 10.3, 'x'); // 18 м, уклон 22° — разгон подкатом
+  plat(315, 148, 4, 4, 10.3, M.plat, { cp: false, hint: 'Горка: съезжай на подкате (C)' });
+  world.addRamp(294, 152, 312, 157, 3.0, 10.3, 'x'); // вторая горка: съезжаем вниз к площадке
+  plat(292, 154.5, 4, 4, 3.0, M.plat, { cp: false });
   plat(297, 146.5, 3.4, 3.4, 2.9, M.plat, { cp: false });
 
   return cps;
