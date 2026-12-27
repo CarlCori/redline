@@ -118,6 +118,9 @@ scene.add(ghostAv.group);
 
 ui.updateRoom();
 ui.updateRecLink();
+ui.beaconLine(session.beacons.size); // S4.1: счётчик маяков
+// S4.1: уже собранные маяки прячем при старте (иначе после перезагрузки они снова видны)
+for (const b of world.beacons || []) if (session.beacons.has(b.id)) world.setBeaconTaken(b.id);
 ui.bindNick(myName);
 ui.bindCopyLink();
 ui.bindFinActions();
@@ -147,6 +150,23 @@ session.onFinish = ({ time, best, record, splits, top, placement, medal }) => {
 session.onDeath = ({ deaths, cp }) => {
   ui.toast(`Упал! CP ${cp} · смертей ${deaths}`, 2000);
   if (!ui.isMuted()) audio.play('hardland', 0.5);
+};
+
+// S4.1: подбор маяка — прячем меш, шлём на сервер, при 16/16 позолоченный аватар
+session.onBeacon = ({ id, n, all }) => {
+  world.setBeaconTaken(id);
+  ui.beaconLine(n);
+  if (all) ui.toast('Все маяки собраны!', 3200);
+  else ui.toast(`Маяк ${n}/16`, 1600);
+  if (ui.isMuted()) { /* звук выключен */ } else audio.play('beacon', 0.4);
+  net.beacon(id);
+  if (all) {
+    for (const g of [net.avatars, ghostAv.group]) {
+      g.traverse((o) => { const m = o.material;
+        if (o.isMesh && m && m.color) m.color.setHex(0xffd15c);
+      });
+    }
+  }
 };
 
 session.onRoute = () => {
@@ -276,6 +296,7 @@ function loop(now) {
   }
   // динамические платформы обби: мигание и движение считаются до физики
   world.tickDyn(dt, now / 1000);
+  world.tickBeacons(now / 1000); // S4.1: ромбы маяков крутятся
   if (paused) input.clearHeld(); // удержание сбрасываем, нажатия-кадра остаются для клавиш меню
   if (!paused) player.update(dt, input);
 

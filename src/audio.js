@@ -76,6 +76,7 @@ export function createAudio() {
       case 'zip':     { const f = burst(t, 0.9, 300, 1.4, 0.16 * v); f.frequency.exponentialRampToValueAtTime(2200, t + 0.9); break; }
       case 'climb':   burst(t, 0.07, 700, 2.0, 0.09 * v); break;
       case 'cp':      tone(t, 0.12, 880, 1320, 0.12 * v, 'sine'); tone(t + 0.09, 0.14, 1320, 1760, 0.1 * v, 'sine'); break;
+      case 'beacon':  tone(t, 0.11, 990, 1480, 0.12 * v, 'sine'); tone(t + 0.08, 0.14, 1480, 1980, 0.1 * v, 'sine'); break;
       case 'finish':  [523, 659, 784, 1047].forEach((f, i) => tone(t + i * 0.11, 0.22, f, f, 0.13 * v, 'triangle')); break;
       case 'fall':    tone(t, 0.5, 320, 60, 0.16 * v, 'sawtooth'); break;
       default: break;

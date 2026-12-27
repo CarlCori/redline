@@ -12,6 +12,9 @@ export const MEDALS = {
   obby2: { bronze: 420 },   // марафон на 60 чекпоинтов — 7 минут
 };
 export const MEDAL_NAMES = { gold: '🥇 Золото', silver: '🥈 Серебро', bronze: '🥉 Бронза' };
+// S4.1: маяки — 16 штук, id b1..b16
+export const BEACON_TOTAL = 16;
+const BEACON_ID = (id) => typeof id === 'string' && /^b([1-9]|1[0-6])$/.test(id);
 
 export class Session {
   constructor({ world, player, best = {}, top = {}, save = null, saveTop = null, clock = null, ghosts = null, saveGhost = null }) {
@@ -32,6 +35,9 @@ export class Session {
     this.seenRespawns = player.respawnCount;
     this.splitT = 0; // сколько ещё показывать сплит
     this.deaths = 0; // падений в лаву (обби): таймер при этом не прерывается
+    this.beacons = new Set(); // S4.1: собранные маяки (id b1..b16)
+    this.onBeacon = null; // колбэк DOM/сети
+    this.loadBeacons();
     this.ghost = null; // призрак лучшего забега: воспроизводится поверх текущего (E2)
     this.rec = []; // траектория текущего забега
     this.recNext = 0;
@@ -108,6 +114,29 @@ export class Session {
 
   // now — стенные часы (performance.now): таймер забега не отстаёт на слабом железе,
   // dt же клампится и годится только физике
+  // S4.1: маяки-коллекции — прогресс живёт в localStorage, дубликаты не считаются
+  loadBeacons(list = null) {
+    if (Array.isArray(list)) { this.beacons = new Set(list.filter(BEACON_ID)); return; }
+    try {
+      const raw = JSON.parse(localStorage.getItem('redline.beacons') || '[]');
+      this.beacons = new Set(Array.isArray(raw) ? raw.filter(BEACON_ID) : []);
+    } catch { this.beacons = new Set(); }
+  }
+  collectBeacon(id) {
+    if (!BEACON_ID(id) || this.beacons.has(id)) return false;
+    this.beacons.add(id);
+    try { localStorage.setItem('redline.beacons', JSON.stringify([...this.beacons])); } catch { /* нет хранилища — не страшно */ }
+    if (this.onBeacon) this.onBeacon({ id, n: this.beacons.size, all: this.beacons.size >= BEACON_TOTAL });
+    return true;
+  }
+  checkBeacons() {
+    const p = this.player.pos;
+    for (const b of this.world.beacons || []) {
+      if (this.beacons.has(b.id)) continue;
+      if (Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z) < 1.3) this.collectBeacon(b.id);
+    }
+  }
+
   update(dt, { paused = false, now = null } = {}) {
     // респавн: прогресс курса и таймер сбрасываются
     if (this.player.respawnCount !== this.seenRespawns) {
@@ -129,6 +158,7 @@ export class Session {
       const d = Math.hypot(this.player.pos.x - s.x, this.player.pos.z - s.z);
       if (d > 4) this.start(this.nowMs); // старт забега — уход со стартовой точки
     }
+    this.checkBeacons(); // S4.1: подбор маяков касанием, без клавиши
     if (this.runOn) {
       this.runT = (this.nowMs - this.runStart) / 1000;
       this.recordTraj();

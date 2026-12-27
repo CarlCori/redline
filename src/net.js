@@ -73,6 +73,18 @@ export class Net {
   // история моих забегов — приходит сервером по запросу
   requestHistory() { this.send({ t: 'history' }); }
 
+  // S4.1: сервер узнаёт о подобранном маяке
+  beacon(id) { this.send({ t: 'beacon', id }); }
+
+  // S4.1: 16/16 маяков — позолоченный аватар (перекрашиваем существующих)
+  goldify() {
+    this.gold = true;
+    this.avatars.traverse((o) => {
+      const m = o.material;
+      if (o.isMesh && m && m.color) m.color.setHex(0xffd15c);
+    });
+  }
+
   connect() {
     if (this.ws || typeof WebSocket === 'undefined' || !this.url) { this.status = 'off'; return; }
     this.status = 'connecting';
@@ -175,6 +187,7 @@ export class Net {
     else if (m.t === 'run') { this.t0 = m.t0 || Date.now(); }
     else if (m.t === 'finished') { this.lastFinish = m; this.requestHistory(); } // история забегов обновляется
     else if (m.t === 'history') { this.history = m.list || []; }
+    else if (m.t === 'beacons') { this.beacons = m.list || []; this.onBeacons && this.onBeacons(this.beacons); } // S4.1: прогресс маяков с сервера
     else if (m.t === 'records') { this.records = sortRecords(m.list || []); }
     else if (m.t === 'pong') { this.rt = Math.max(0, Date.now() - (m.c || Date.now())); }
     else if (m.t === 'full') {

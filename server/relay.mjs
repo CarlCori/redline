@@ -32,8 +32,14 @@ function openDb(path) {
   const cols = db.prepare('PRAGMA table_info(runs)').all().map((c) => c.name);
   if (cols.length && !cols.includes('pid')) db.exec("ALTER TABLE runs ADD COLUMN pid TEXT NOT NULL DEFAULT ''");
   db.exec(`
+    CREATE TABLE IF NOT EXISTS beacons (
+      player TEXT NOT NULL, pid TEXT NOT NULL,
+      beacon_id TEXT NOT NULL, at INTEGER NOT NULL,
+      PRIMARY KEY (pid, beacon_id)
+    );
     CREATE INDEX IF NOT EXISTS runs_room ON runs(route, seed, ms);
     CREATE INDEX IF NOT EXISTS runs_player ON runs(pid, created_at);
+    CREATE INDEX IF NOT EXISTS beacons_player ON beacons(pid); -- S4.1: маяки-коллекции
   `);
   return db;
 }
@@ -50,6 +56,8 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
   const insRun = db.prepare('INSERT INTO runs (player, pid, route, seed, ms, cps, created_at) VALUES (?,?,?,?,?,?,?)');
   const topRuns = db.prepare('SELECT player, ms, cps FROM runs WHERE route = ? AND seed = ? ORDER BY ms ASC, cps ASC LIMIT ?');
   const histRuns = db.prepare('SELECT route, seed, ms, cps, created_at FROM runs WHERE pid = ? ORDER BY created_at DESC LIMIT ?');
+  const insBeacon = db.prepare('INSERT OR IGNORE INTO beacons (player, pid, beacon_id, at) VALUES (?,?,?,?)'); // S4.1
+  const listBeacons = db.prepare('SELECT beacon_id FROM beacons WHERE pid = ? ORDER BY beacon_id');
 
   const rooms = new Map();
   let seq = 1;
@@ -85,6 +93,11 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
       const seed = Number(u.searchParams.get('seed') || 0) || 0;
       const limit = Math.min(Math.max(Number(u.searchParams.get('limit') || 10), 1), 50);
       return send(200, { route, seed, list: recordsOf(roomKey(route, seed), limit) });
+    }
+    if (u.pathname === '/redline/api/beacons') { // S4.1: прогресс маяков игрока
+      const pid = String(u.searchParams.get('pid') || '').slice(0, 64);
+      if (!pid) return send(400, { error: 'нужен pid' });
+      return send(200, { pid, list: listBeacons.all(pid).map((r) => r.beacon_id) });
     }
     return send(404, { error: 'нет такого endpoint' });
   };
@@ -143,6 +156,7 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
         ws.send(JSON.stringify({ t: 'joined', id, token, name, room: r.key, players: roster(r), ver: VERSION, t0: r.t0 || 0 }));
         broadcast(r, { t: 'join', id, name, state: me.state });
         sendRecords(r);
+        ws.send(JSON.stringify({ t: 'beacons', list: listBeacons.all(id).map((x) => x.beacon_id) })); // S4.1: прогресс маяков
         return;
       }
       if (!me || !r) return;
@@ -171,6 +185,12 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
         insRun.run(me.name, me.id, route, Number(seed), Math.round(ms), cps, Date.now());
         broadcast(r, { t: 'finished', id: me.id, name: me.name, ms, cps });
         sendRecords(r);
+        return;
+      }
+      if (m.t === 'beacon') { // S4.1: подбор маяка, идемпотентно по (pid, beacon_id)
+        const bid = String(m.id || '');
+        if (!/^b([1-9]|1[0-6])$/.test(bid)) return;
+        insBeacon.run(me.name, me.id, bid, Date.now());
         return;
       }
       if (m.t === 'history') {

@@ -108,7 +108,9 @@ export class World {
     this._rails = [];     // поручни: только вид, без коллайдеров
     this.escapes = [];    // метаданные пожарок — для тестов
     this._roofs = [];     // кровли: для выбора горки
-    this.slides = [];     // горки-скаты — метаданные для тестов
+    this.slides = [];
+    this.beacons = [];                        // S4.1: маяки-коллекции
+    this.beaconMeshes = [];     // горки-скаты — метаданные для тестов
     this._trunks = [];
     this._canopies = [];
     this._tallBuildings = [];
@@ -149,6 +151,7 @@ export class World {
     this._buildGrid();         // сетка запросов — после всех коллайдеров
     this._instancingEscapes();
     this._instancingSlides();
+    this._beacons();
     return this;
   }
 
@@ -546,7 +549,7 @@ export class World {
       this.addCylinder(tx, tz, r, top, h + legH, 'roof');    // сверху башни стоять можно
       this.addCylinder(tx, tz, 0.2, h + 1.4, h);             // стояк — обхватить
       this.addClimber(tx + r + 0.2, tz, h, top - 0.3, true); // лестница по башне
-      this._towers.push({ x: tx, z: tz, r: r + 1.4 });
+      this._towers.push({ x: tx, z: tz, r: r + 1.4, top });
       taken.push({ x: tx, z: tz, w: r * 2 + 1, d: r * 2 + 1 });
     }
 
@@ -1329,6 +1332,76 @@ export class World {
       if (this.slides.some((q) => Math.hypot(q.x - c.r.x, q.z - c.r.z) < 90)) continue;
       take(c.r);
     }
+  }
+
+  // ---------- S4.1: маяки-коллекции ----------
+  // 16 фиксированных точек (id b1..b16); координаты берутся из фич города, порядок стабилен
+  _beacons() {
+    const B = [];
+    const add = (id, x, y, z) => {
+      if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) B.push({ id, x, y, z });
+    };
+    // b1-b4: верхушки водонапорных башен
+    for (let i = 0; i < 4 && i < this._towers.length; i++) add(`b${i + 1}`, this._towers[i].x, this._towers[i].top + 0.5, this._towers[i].z);
+    // b5-b7: концы зипов (неучебные)
+    let n = 4;
+    for (const z of this.ziplines) {
+      if (n >= 7) break;
+      if (z.course) continue;
+      add(`b${++n}`, z.a.x, z.a.y + 0.5, z.a.z);
+    }
+    // b8-b9: крышa маршрута «крыши»
+    const rr = this.roofRoute || [];
+    if (rr.length > 3) { add('b8', rr[1].x, rr[1].y + 1.2, rr[1].z); add('b9', rr[3].x, rr[3].y + 1.2, rr[3].z); }
+    // b10-b11: вторая площадка двух пожарок
+    let e = 0;
+    for (let i = 0; i < this.escapes.length && e < 2; i++) {
+      const ps = [...this.colliders].filter((c) => c.t === 'b' && c.esc === i && c.top > 3).sort((a, b) => a.top - b.top);
+      if (ps.length < 2) continue;
+      const p = ps[1];
+      add(`b${10 + e}`, (p.minX + p.maxX) / 2, p.top + 0.6, (p.minZ + p.maxZ) / 2);
+      e++;
+    }
+    // b12-b13: обби-квартал — у портала и на его рампе
+    const po = this.portals[0];
+    if (po) add('b12', po.x, po.y + 1.6, po.z);
+    const ramp = [...this.colliders].find((c) => c.t === 'r' && Math.hypot((c.minX + c.maxX) / 2 - 243, (c.minZ + c.maxZ) / 2 - 181) < 20);
+    if (ramp) add('b13', (ramp.minX + ramp.maxX) / 2, ramp.top + 0.6, (ramp.minZ + ramp.maxZ) / 2);
+    // b14: самая высокая крыша города
+    let mx = null;
+    for (const b of this._tallBuildings) if (!mx || b.top > mx.top) mx = b;
+    if (mx) add('b14', mx.x, mx.top + 1.2, mx.z);
+    // b15-b16: верхушки самых высоких труб (труднодоступные углы)
+    const pipes = [...this.colliders].filter((c) => c.t === 'l' && c.top > 40).sort((a, b) => b.top - a.top);
+    for (let i = 0; i < 2 && i < pipes.length; i++) add(`b${15 + i}`, pipes[i].x, pipes[i].top + 0.4, pipes[i].z);
+    this.beacons = B;
+
+    // визуал: светящийся цилиндр + вращающийся ромб
+    const glow = new THREE.MeshBasicMaterial({ color: 0x4fd2ff });
+    this.beaconMeshes = [];
+    for (const b of B) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.125, 1.2, 8), glow);
+      col.position.set(b.x, b.y, b.z);
+      const dia = new THREE.Mesh(new THREE.OctahedronGeometry(0.3), glow);
+      dia.position.set(b.x, b.y + 0.85, b.z);
+      this.group.add(col);
+      this.group.add(dia);
+      this.beaconMeshes.push({ col, dia, id: b.id });
+    }
+  }
+
+  // ромбы маяков вращаются; собранные скрываются
+  tickBeacons(t) {
+    if (!this.beaconMeshes) return;
+    for (const m of this.beaconMeshes) {
+      if (!m.col.visible) continue;
+      m.dia.rotation.y = t * 2.2;
+      m.dia.rotation.x = t * 1.3;
+    }
+  }
+
+  setBeaconTaken(id) {
+    for (const m of this.beaconMeshes || []) if (m.id === id) m.col.visible = false;
   }
 
   _instancingSlides() {

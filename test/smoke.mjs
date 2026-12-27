@@ -1610,6 +1610,57 @@ for (let i = 0; i < w2.slides.length; i++) {
 check('горки: съезд с кровли разгоняет >= 18 м/с', worst >= 18 && reached === w2.slides.length,
   `worst=${worst.toFixed(1)} reached=${reached}`);
 
+// ---------- S4.1: маяки-коллекции ----------
+setSeed(12345);
+const wb = new World().build();
+check('маяки: 16 штук', wb.beacons.length === 16, `n=${wb.beacons.length}`);
+check('маяки: у каждого есть меш', wb.beaconMeshes.length === 16 && wb.beaconMeshes[0].col !== undefined,
+  `meshes=${wb.beaconMeshes.length}`);
+const CITY_HALF = 1000;
+let offCity = 0, badCoord = 0, inCol = 0;
+for (const b of wb.beacons) {
+  if (!Number.isFinite(b.x) || !Number.isFinite(b.y) || !Number.isFinite(b.z)) badCoord++;
+  if (Math.abs(b.x) > CITY_HALF || Math.abs(b.z) > CITY_HALF) offCity++;
+  if (b.y < 0.4) inCol++;
+  for (const c of wb.colliders) {
+    if (c.roof || c.t === 'r') continue;
+    if (c.t === 'b' || c.t === 'c') {
+      const inside = b.x > c.minX && b.x < c.maxX && b.z > c.minZ && b.z < c.maxZ && b.y > c.bottom && b.y < c.top;
+      if (inside) { inCol++; break; }
+    }
+  }
+}
+check('маяки: координаты конечны', badCoord === 0, `bad=${badCoord}`);
+check('маяки: все внутри города', offCity === 0, `off=${offCity}`);
+check('маяки: ни один не внутри коллайдера', inCol === 0, `внутри=${inCol}`);
+
+// подбор: касание даёт id ровно один раз, дубликат не считается
+const { Session, BEACON_TOTAL } = await import('../src/session.js');
+const pb = new Player(wb);
+const got = [];
+const sb = new Session({ world: wb, player: pb, best: {}, clock: () => 0 });
+sb.onBeacon = (e) => got.push(e);
+sb.loadBeacons([]);
+const b0 = wb.beacons[0];
+pb.pos.set(b0.x, b0.y, b0.z);
+sb.checkBeacons();
+check('маяки: касание подбирает маяк', got.length === 1 && got[0].id === b0.id && got[0].n === 1, JSON.stringify(got));
+sb.checkBeacons();
+check('маяки: повторный подбор не дублируется', sb.beacons.size === 1 && got.length === 1, `size=${sb.beacons.size} events=${got.length}`);
+check('маяки: неизвестный id отклоняется', sb.collectBeacon('b99') === false && sb.collectBeacon(42) === false, 'ok');
+sb.loadBeacons(['b3', 'b7', 'мусор', 5]);
+check('маяки: loadBeacons фильтрует мусор', sb.beacons.size === 2 && sb.beacons.has('b3') && sb.beacons.has('b7'), `size=${sb.beacons.size}`);
+let allEv = null;
+sb.onBeacon = (e) => { allEv = e; };
+for (let n = 1; n <= BEACON_TOTAL; n++) sb.collectBeacon('b' + n);
+check('маяки: 16/16 даёт флаг all', sb.beacons.size === BEACON_TOTAL, `size=${sb.beacons.size} all=${!!allEv}`);
+{ // скрытие меша собранного маяка
+  const id = wb.beacons[1].id;
+  const m = wb.beaconMeshes.find((x) => x.id === id);
+  wb.setBeaconTaken(id);
+  check('маяки: setBeaconTaken прячет меш', !!m && m.col.visible === false, `id=${id}`);
+}
+
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 
