@@ -8,6 +8,7 @@ export const OPTS_DEFAULT = {
   shadows: true,
   sound: true,
   vol: 0.55,
+  limbs: true, // S5: руки/ноги от первого лица (вкл по умолчанию)
 };
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -25,6 +26,7 @@ export function loadOpts(store = typeof localStorage === 'undefined' ? null : lo
   if (typeof d.shadows === 'boolean') o.shadows = d.shadows;
   if (typeof d.sound === 'boolean') o.sound = d.sound;
   if (typeof d.vol === 'number' && isFinite(d.vol)) o.vol = clamp(d.vol, 0, 1);
+  if (typeof d.limbs === 'boolean') o.limbs = d.limbs;
   return o;
 }
 
@@ -40,5 +42,6 @@ export function optsFromUrl(search = '') {
   if (q.has('sens')) o.sens = parseFloat(q.get('sens'));
   if (q.has('fov')) o.fov = parseFloat(q.get('fov'));
   if (q.has('shadows')) o.shadows = q.get('shadows') !== '0' && q.get('shadows') !== 'false';
+  if (q.has('limbs')) o.limbs = q.get('limbs') !== '0' && q.get('limbs') !== 'false';
   return o;
 }

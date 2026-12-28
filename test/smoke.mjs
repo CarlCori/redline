@@ -1730,6 +1730,53 @@ check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.
   check('вызовы: таймер проваливает', f3 === 1 && c3.active === null);
 }
 
+// ---------------- S5: руки и ноги от первого лица ----------------
+{
+  const THREE = await import('three');
+  const { createLimbs } = await import('../src/limbs.js');
+  const cam = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
+  const scene = new THREE.Scene();
+  scene.add(cam);
+  const lm = createLimbs(cam);
+  check('limbs: 2 руки + 2 ноги, в сцене камеры',
+    lm.arms.length === 2 && lm.legs.length === 2 && cam.children.includes(lm.group),
+    `arms ${lm.arms.length}, legs ${lm.legs.length}`);
+  let tris = 0;
+  lm.group.traverse((o) => { if (o.isMesh) tris += o.geometry.index ? o.geometry.index.count / 3 : o.geometry.attributes.position.count / 3; });
+  check('limbs: ≤ 3 тыс. треугольников', tris <= 3000, `${tris}`);
+
+  // ?limbs=0 — скрыты
+  lm.setVisible(false);
+  check('limbs: выключены скрываются', lm.group.visible === false);
+  lm.setVisible(true);
+
+  // меши привязаны к камере: yaw/pitch меняются — руки следуют, не отстают
+  const before = new THREE.Vector3();
+  lm.arms[0].hand.getWorldPosition(before);
+  cam.rotation.y = 1.2;
+  cam.rotation.x = -0.4;
+  cam.updateMatrixWorld(true);
+  const after = new THREE.Vector3();
+  lm.arms[0].hand.getWorldPosition(after);
+  check('limbs: руки следуют за поворотом камеры', before.distanceTo(after) > 0.1,
+    `Δ ${before.distanceTo(after).toFixed(2)} м`);
+
+  // фаза анимации меняется при движении
+  const p0 = lm.phase;
+  const fake = { state: 'ground', vel: new THREE.Vector3(0, 0, 6), sprinting: false, sliding: false, rollT: 0 };
+  for (let i = 0; i < 30; i++) lm.update(1 / 60, fake);
+  check('limbs: фаза шага растёт при движении', lm.phase > p0, `phase ${lm.phase.toFixed(2)}`);
+  const armRot = lm.arms[0].shoulder.rotation.x;
+  check('limbs: рука качается при беге', Math.abs(armRot) > 0.01, `rot ${armRot.toFixed(3)}`);
+
+  // ноль коллайдеров: limbs не трогает world.colliders
+  const cw = new World().build();
+  const n0 = cw.colliders.length;
+  const pw = new Player(cw);
+  lm.update(1 / 60, pw);
+  check('limbs: коллайдеров не добавляет', cw.colliders.length === n0, `${n0}`);
+}
+
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 

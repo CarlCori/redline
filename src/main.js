@@ -14,6 +14,7 @@ import { createMinimap } from './minimap.js';
 import { Challenges } from './challenges.js';
 import { createUI } from './ui.js';
 import { createSceneRig } from './scene.js';
+import { createLimbs } from './limbs.js';
 
 // ---------------- рендер ----------------
 
@@ -23,6 +24,11 @@ const app = document.getElementById('app');
 const opts = { ...loadOpts(), ...optsFromUrl(location.search) };
 const rig = createSceneRig(app, opts);
 const { renderer, scene, camera, sun } = rig;
+
+// S5: руки/ноги от первого лица — крепятся к камере, ?limbs=0 выключает
+const limbs = createLimbs(camera);
+scene.add(camera); // риг viewmodel должен быть в сцене
+limbs.setVisible(opts.limbs !== false);
 
 // ---------------- мир и игрок ----------------
 
@@ -317,6 +323,7 @@ function loop(now) {
   world.tickBeacons(now / 1000); // S4.1: ромбы маяков крутятся
   if (paused) input.clearHeld(); // удержание сбрасываем, нажатия-кадра остаются для клавиш меню
   if (!paused) player.update(dt, input);
+  if (!paused) limbs.update(dt, player); // S5: анимация рук/ноги от первого лица
 
   // маршрут: 1 — курс, 2 — крыши (клавиши читаются до endFrame)
   session.routeKeys((c) => input.consume(c));
