@@ -1452,6 +1452,46 @@ const P = await import('../src/protocol.js');
   ow.tickDyn(1 / 60, 0.5);
   check('мир-обби: динамические плиты есть и тикают', ow.dyn.length >= 10, `${ow.dyn.length} dyn`);
   check('протокол: порог чекпоинтов для мира-обби', CPS_NEED.obby2 === 60, `${CPS_NEED.obby2}`);
+
+  // фикс S2b: падение в мире-обби убивает и респавнит на последний CP (кламп города не действует в obbyWorld)
+  {
+    const { Session } = await import('../src/session.js');
+    const ow2 = new World({ obbyWorld: true }).build();
+    const pl = new Player(ow2);
+    const ss = new Session({ world: ow2, player: pl, clock: () => 0, save() {} });
+    ss.setRoute('obby2');
+    ow2.cpIndex = 11;
+    const cp = ow2.checkpoints[10];
+    pl.pos.set(cp.x, cp.y + 20, cp.z + 3);
+    pl.vel.set(0, 0, 0);
+    pl.grounded = false;
+    pl.state = 'air';
+    let stoodInAir = false;
+    for (let i = 0; i < 600 && ss.deaths === 0; i++) {
+      const dt = 1 / 60, now = i * dt * 1000;
+      ow2.tickDyn(dt, i * dt);
+      pl.update(dt, makeInput());
+      ss.update(dt, { paused: false, now });
+      if (pl.grounded && Math.abs(pl.pos.y) < 0.01) stoodInAir = true;
+    }
+    check('мир-обби: падение убивает и респавнит на последний CP', ss.deaths === 1 && ow2.cpIndex === 11,
+      `deaths ${ss.deaths}, cp ${ow2.cpIndex}`);
+    check('мир-обби: респавн на последнем CP, а не на старте',
+      Math.abs(pl.pos.x - cp.x) < 1 && Math.abs(pl.pos.z - cp.z) < 1,
+      `(${pl.pos.x.toFixed(1)}, ${pl.pos.z.toFixed(1)}) vs cp (${cp.x.toFixed(1)}, ${cp.z.toFixed(1)})`);
+    check('мир-обби: не встаёт на воздухе (невидимого пола y=0 нет)', !stoodInAir);
+  }
+  // город не сломан: кламп y=0 жив
+  {
+    const cw = new World().build();
+    const cp2 = new Player(cw);
+    cp2.pos.set(0, 10, 0);
+    cp2.vel.set(0, 0, 0);
+    cp2.grounded = false;
+    cp2.state = 'air';
+    for (let i = 0; i < 300; i++) cp2.update(1 / 60, makeInput());
+    check('город: невидимый пол y=0 жив', cp2.grounded && Math.abs(cp2.pos.y) < 0.01, `y=${cp2.pos.y.toFixed(2)}`);
+  }
 }
 
 // ---------- S3.1: пожарные лестницы ----------

@@ -39,6 +39,7 @@ export const MUTANTS = [
   { name: 'hang', file: 'src/player.js', find: 'if (this.vel.y < -0.5) this._tryLedgeGrab();', replace: 'if (false) this._tryLedgeGrab();', note: 'нет цепляния за уступ в полёте' },
   { name: 'climb', file: 'src/player.js', find: "if ((this.state === 'ground' || this.state === 'air') && wish.lengthSq() > 0) this._tryClimb(wish);", replace: 'if (false) this._tryClimb(wish);', note: 'трубы/лестницы не хватаются' },
   { name: 'zipgrab', file: 'src/player.js', find: 'if (best && best.dist < 2.8) {', replace: 'if (best && best.dist < 0.5) {', note: 'радиус захвата зипа 0.5 м' },
+  { name: 'obby_city_floor', file: 'src/player.js', find: 'const inCity = !this.world.obbyWorld && ', replace: 'const inCity = ', note: 'мир-обби снова ловит невидимый пол города' },
 
   // --- логика забега ---
   { name: 'timer_wall', file: 'src/session.js', find: '      this.runT = (this.nowMs - this.runStart) / 1000;', replace: '      this.runT += dt;', note: 'таймер по стенным часам' },

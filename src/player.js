@@ -1074,7 +1074,7 @@ export class Player {
           bestPad = c.pad || 0;
         }
       }
-      const inCity = Math.abs(this.pos.x) < 1040 && Math.abs(this.pos.z) < 1040;
+      const inCity = !this.world.obbyWorld && Math.abs(this.pos.x) < 1040 && Math.abs(this.pos.z) < 1040;
       if (inCity && this.pos.y < 0 && prevY >= -0.001) best = Math.max(best, 0);
       if (best > -Infinity && this.pos.y <= best + 1e-6) {
         this._lastImpact = -dy / dt;
