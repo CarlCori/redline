@@ -41,9 +41,12 @@ export const MUTANTS = [
   { name: 'zipgrab', file: 'src/player.js', find: 'if (best && best.dist < 2.8) {', replace: 'if (best && best.dist < 0.5) {', note: 'радиус захвата зипа 0.5 м' },
 
   // --- логика забега ---
-  { name: 'timer_wall', file: 'src/session.js', find: 'if (this.runOn) this.runT = (this.nowMs - this.runStart) / 1000;', replace: 'if (this.runOn) this.runT += dt;', note: 'таймер снова по dt, а не по часам' },
+  { name: 'timer_wall', file: 'src/session.js', find: '      this.runT = (this.nowMs - this.runStart) / 1000;', replace: '      this.runT += dt;', note: 'таймер по стенным часам' },
   { name: 'timer_pause', file: 'src/session.js', find: 'if (paused) return;', replace: 'if (paused) { /* мутация: пауза не держит таймер */ }', note: 'таймер идёт на паузе' },
   { name: 'start_split', file: 'src/world.js', find: 'if (cp.start) return false;', replace: ';', note: 'старт засчитывается как сплит' },
+  { name: 'chal_no_fail', file: 'src/challenges.js', find: '    if (now >= ch.t0 + ch.sec * 1000 + 500) this._fail(now)', replace: ';', note: 'таймер не проваливает вызов' },
+  { name: 'chal_no_streak_reset', file: 'src/challenges.js', find: '    this.streak = 0', replace: ';', note: 'провал не сбрасывает стрик' },
+  { name: 'chal_idle_obby', file: 'src/challenges.js', find: "    return r !== 'obby' && r !== 'obby2'", replace: "    return true;", note: 'вызов стартует в obby' },
 
   // --- мир ---
   { name: 'zip_landing', file: 'src/world.js', find: 'bIn, course: !!course,', replace: 'bIn: b, course: !!course,', note: 'приземление зипа = конец троса (в воздухе у края)' },

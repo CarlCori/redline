@@ -11,6 +11,7 @@ import { loadGhosts, saveGhosts } from './ghost.js';
 import { buildAvatar } from './avatar.js';
 import { createNav } from './nav.js';
 import { createMinimap } from './minimap.js';
+import { Challenges } from './challenges.js';
 import { createUI } from './ui.js';
 import { createSceneRig } from './scene.js';
 
@@ -169,6 +170,22 @@ session.onBeacon = ({ id, n, all }) => {
   }
 };
 
+// S4.2: вызовы города — свободный режим, HUD-цель под миникартой
+const chal = new Challenges(world, localStorage);
+chal.loadStreak();
+chal.onStart = (ch) => {
+  ui.toast("Вызов: " + ch.title, 2000);
+};
+chal.onWin = (ch, streak) => {
+  ui.chalLine(null);
+  ui.toast("Вызов выполнен: " + ch.title + " · стрик " + streak, 2000);
+  if (!ui.isMuted()) audio.play("cp", 0.5);
+};
+chal.onFail = () => {
+  ui.chalLine(null);
+  ui.toast("Вызов провален", 2000);
+};
+
 session.onRoute = () => {
   nav.buildRings(); ui.hideRunUI(); ui.updateRoom(); ui.updateRecLink();
 };
@@ -243,6 +260,7 @@ session.passCheckpoints = () => {
   const before = world.cpIndex;
   const hit = _passWrap();
   if (hit) nav.markPassed(before - 1);
+  if (hit) chal.onCp();
   return hit;
 };
 
@@ -362,13 +380,49 @@ function loop(now) {
     camera.updateProjectionMatrix();
   }
 
-  // зиплайн-блох
+  // зиплайн-блох (S4.2: onZip — один раз на заход, не на каждый кадр)
+  const onZip = player.state === 'zip' && player.zip;
+  if (onZip && !chal._zipSeen) { chal._zipSeen = true; chal.onZip(); }
+  if (!onZip) chal._zipSeen = false;
   if (player.state === 'zip' && player.zip) {
     const p = player.zip.zip.a.clone().addScaledVector(player.zip.zip.dir, player.zip.t * player.zip.zip.len);
     pulley.position.copy(p);
     pulley.visible = true;
   } else {
     pulley.visible = false;
+  }
+
+
+  // S4.2: подкат и пожарка — условия вызовов
+  {
+    chal.noteSlide(player._horizLen(), player.sliding, performance.now());
+  }
+
+  // S4.2: тик вызовов города и HUD
+  {
+    const now = performance.now();
+    chal.tick(now, session);
+    chal.update(now, player, dt);
+    const ch = chal.active;
+    if (ch && ch.sec > 0) {
+      const left = Math.max(0, Math.round((ch.t0 + ch.sec * 1000 - now) / 1000));
+      ui.chalLine(ch.title + " · " + left + " с", chal.progressText());
+    } else if (ch) {
+      ui.chalLine(ch.title, chal.progressText());
+    } else {
+      ui.chalLine(null);
+    }
+  }
+
+  // S4.2: касание разных кровель
+  if (chal.active && chal.active.id === 'roofs' && player.grounded) {
+    for (const c of world.colliders) {
+      if (!c.roof) continue;
+      if (Math.abs(player.pos.x - c.x) < c.hw + 0.5 && Math.abs(player.pos.z - c.z) < c.hd + 0.5) {
+        chal.onRoof(c.x, c.z);
+        break;
+      }
+    }
   }
 
   ui.updateFps(dt);

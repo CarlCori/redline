@@ -1,5 +1,6 @@
 // Headless smoke-тест: генерация мира + симуляция контроллера паркура.
 import { readFileSync } from 'node:fs';
+import { Challenges, CHALLENGES } from '../src/challenges.js';
 // Заглушка DOM-canvas для текстур.
 const fakeCtx = () => ({
   fillStyle: '', strokeStyle: '', lineWidth: 0,
@@ -1659,6 +1660,34 @@ check('маяки: 16/16 даёт флаг all', sb.beacons.size === BEACON_TOTA
   const m = wb.beaconMeshes.find((x) => x.id === id);
   wb.setBeaconTaken(id);
   check('маяки: setBeaconTaken прячет меш', !!m && m.col.visible === false, `id=${id}`);
+}
+
+// S4.2: вызовы города
+check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.every((d) => d.id && d.title && typeof d.sec === 'number'))
+{
+  const store = { getItem: () => null, setItem: () => {} };
+  const ch = new Challenges(world, store);
+  check('вызовы: idle в городе', ch.idle({ runOn: false, route: 'city' }) === true);
+  check('вызовы: не idle в обби', ch.idle({ runOn: false, route: 'obby' }) === false);
+  let won = 0;
+  ch.onWin = () => { won += 1; };
+  ch.active = { id: 'height', title: 'x', sec: 20, t0: 0 };
+  ch.update(5000, { pos: { y: 41 }, grounded: false, _horizLen: () => 9 }, 0.5);
+  check('вызовы: height даёт успех', won === 1 && ch.streak === 1);
+  const c2 = new Challenges(world, null);
+  c2.active = { id: 'air', title: 'x', sec: 20, t0: 0 };
+  c2.streak = 3;
+  let f2 = 0;
+  c2.onFail = () => { f2 += 1; };
+  c2._fail(25000);
+  check('вызовы: провал сбрасывает стрик', c2.streak === 0 && f2 === 1);
+  // таймер проваливает, если не успеть
+  const c3 = new Challenges(world, null);
+  c3.active = { id: 'air', title: 'x', sec: 20, t0: 0 };
+  let f3 = 0;
+  c3.onFail = () => { f3 += 1; };
+  c3._check(25500);
+  check('вызовы: таймер проваливает', f3 === 1 && c3.active === null);
 }
 
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);

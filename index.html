@@ -78,6 +78,11 @@
     #beacon { position: absolute; right: 16px; top: 258px; font-size: 13px; color: #4fd2ff;
       text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; }
     #beacon.all { color: #ffd15c; font-weight: 700; }
+    #chal { position: absolute; right: 16px; top: 292px; width: 176px; font-size: 13px; color: #ffb347;
+      text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; background: rgba(0,0,0,0.35); padding: 4px 6px; border-radius: 6px; border-left: 2px solid #ffb347;}
+    #chal .t { font-weight: 700;}
+    #chal.hidden { display: none;}
+    @media (max-width: 900px) { #chal { top: 214px; right: 12px; width: 140px; font-size: 12px;}}
     #navText { font-size: 13px; opacity: 0.85; }
     .devNote { margin-top: 8px; font-size: 11.5px; color: #8fa2b4; }
     @media (max-width: 700px), (max-height: 560px) {
@@ -136,6 +141,7 @@
     <div id="cpHint" class="hidden"></div>
     <canvas id="minimap" width="168" height="168"></canvas>
     <div id="beacon">Маяки 0/16</div>
+    <div id="chal" class="hidden"><div class="t"></div><div class="s"></div></div>
     <div id="toast" class="hidden"></div>
     <div id="controls">
       <b>WASD</b> движение · <b>мышь</b> обзор · <b>Shift</b> ускорение · <b>Space</b> прыжок / отрыв от стены / спрыгнуть с уступа<br>

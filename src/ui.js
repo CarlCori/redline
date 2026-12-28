@@ -116,6 +116,19 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     b.classList.toggle('all', n >= 16);
   }
 
+  // S4.2: HUD вызова города — заголовок и строка прогресса/таймера
+  function chalLine(title, sub) {
+    const c = el('chal');
+    if (!c) return;
+    if (!title) {
+      c.classList.add('hidden'); return;
+    }
+    const t = c.querySelector('.t'); const s = c.querySelector('.s');
+    c.classList.remove('hidden');
+    if (t) t.textContent = title;
+    if (s) s.textContent = sub || '';
+  }
+
   function updateMyRuns() {
     if (!myRuns) return;
     myRuns.textContent = myRunsText(net.info().history);
@@ -303,7 +316,7 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
 
   return {
     overlay, finishEl, splitEl, timerEl, stateEl, speedEl, energyFill, hintEl, cpHintEl, muteEl, nickInput, roomInfo,
-    isMuted: () => muted, setMuted, toggleMute, updateRoom, updateRecLink, updateMyRuns, beaconLine,
+    isMuted: () => muted, setMuted, toggleMute, updateRoom, updateRecLink, updateMyRuns, beaconLine, chalLine,
     toast, bindFinActions, bindNick, bindCopyLink, bindOverlay, initOpts, applyOpts,
     showSplit, showFinish, renderFinish, hideRunUI, restart, updateHud, updateFps, resetRecords,
     get lastFinish() { return lastFinish; },

@@ -72,6 +72,9 @@ export class Net {
 
   // история моих забегов — приходит сервером по запросу
   requestHistory() { this.send({ t: 'history' }); }
+  // S4.1: сервер узнаёт о подобранном маяке
+
+  beacon(id) { this.send({ t: 'beacon', id }); }
 
   // S4.1: сервер узнаёт о подобранном маяке
   beacon(id) { this.send({ t: 'beacon', id }); }
