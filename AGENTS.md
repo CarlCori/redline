@@ -1,6 +1,6 @@
 # AGENTS.md — redline (Three.js parkour game)
 
-Local model: Qwen4-35B-A3B on a 16 GB Mac, context window 64K. Keep context small.
+Local model: Neutrino-2 (`fermion serve`, context 131 072; freehand compacts around 90 000 tokens). Keep context small.
 
 ## Rules
 
@@ -9,6 +9,19 @@ Local model: Qwen4-35B-A3B on a 16 GB Mac, context window 64K. Keep context smal
 - One tool call per message when possible; put the reasoning summary in `content`, not in the command.
 - After edits: `npx vite build 2>&1 | tail -5` and `node test/smoke.mjs 2>&1 | tail -20`.
 - Do not re-read files you already know; trust `src/` layout: main.js, input.js, player.js, world.js, test/smoke.mjs.
+
+## Не буксовать (важно, 29.12)
+
+- **ТЗ (`dogfood-output/tz/*.md`) и уже прочитанные файлы НЕ перечитывать.** Всё нужное лежит в сводке
+  компакции (Done / Key Decisions / Critical Context). Открывай файл, только когда прямо сейчас его правишь.
+- Каждый спринт веди файлом `dogfood-output/tz/PROGRESS-<sprint>.md`: 8–12 шагов с именами файлов и функций,
+  отмечай `[x]` после проверенного шага. Это единственная память, которая переживает компакцию.
+- Если с начала спринта не было ни одной правки кода — следующее действие ОБЯЗАНО быть правкой
+  (не grep/sed/cat). Сначала правка, потом чтение нужного куска.
+- Одну и ту же команду/чтение не повторять дважды: на второй попытке меняй подход, на третьей — пиши,
+  что застрял, и пробуй другое.
+- Числа/списки из ТЗ — брать из одного места: для S6 ачивок эталон — `s6-achievements.md` (26 штук),
+  цифра «28» в `tz/README.md` — устаревшая ошибка.
 
 ## Проверка в браузере (важно)
 Headless-проверка «0 JS-исключений» не доказывает, что игра жива: замороженный цикл
