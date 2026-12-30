@@ -18,6 +18,7 @@ export const ACH_IDS = [
   'ghost_beat', 'zip_first', 'zip_streak3', 'zip_10', 'wallrun',
   'roof_top', 'speed18', 'beacon_5', 'beacon_all', 'challenge_5',
   'streak_3', 'streak_7', 'room_2', 'history_10', 'day_top', 'marathon_day',
+  'duel_first', 'duel_win', 'duel_win5', 'duel_streak3',
 ];
 
 // S6: id ачивки валидируется по реестру

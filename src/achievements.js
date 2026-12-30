@@ -8,6 +8,7 @@ export const ACH_IDS = [
   'ghost_beat', 'zip_first', 'zip_streak3', 'zip_10', 'wallrun',
   'roof_top', 'speed18', 'beacon_5', 'beacon_all', 'challenge_5',
   'streak_3', 'streak_7', 'room_2', 'history_10', 'day_top', 'marathon_day',
+  'duel_first', 'duel_win', 'duel_win5', 'duel_streak3',
 ];
 
 // название и описание (дружественный тон, без технических деталей)
@@ -38,6 +39,10 @@ export const ACH_META = {
   history_10: { title: '10 забегов', desc: 'Сделать 10 финишей' },
   day_top: { title: 'Победитель дня', desc: 'Первое место в таблице комнаты за день' },
   marathon_day: { title: 'Марафон дня', desc: '5 финишей за один день' },
+  duel_first: { title: 'Первая дуэль', desc: 'Участвовать в завершённой дуэли (любой исход)' },
+  duel_win: { title: 'Победа в дуэли', desc: 'Победить в дуэли' },
+  duel_win5: { title: '5 побед в дуэлях', desc: 'Пять побед в дуэлях' },
+  duel_streak3: { title: '3 победы подряд', desc: 'Три победы подряд в дуэлях' },
 };
 
 const KEY = 'redline.ach';
@@ -221,6 +226,17 @@ export class Achievements {
       case 'dayTop': {
         if (payload.isTop) this.unlock('day_top');
         return;
+      }
+      case 'duel': {
+        const f = payload || {};
+        if (f.outcome === 'participate') return this.unlock('duel_first');
+        if (f.outcome === 'win') {
+          this.inc('duelWins');
+          if (this._readCounters().duelWins >= 5) return this.unlock('duel_win5');
+          return true;
+        }
+        if (f.outcome === 'streak' && (f.streak || 0) >= 3) return this.unlock('duel_streak3');
+        return true;
       }
     }
   }

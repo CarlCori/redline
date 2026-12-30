@@ -137,11 +137,46 @@ ui.bindFinActions();
 ui.bindOverlay();
 ui.initOpts();
 
+let duel = null;
+let duelStats = { wins: 0, losses: 0 };
+let duelStreak = 0;
+
+function duelPoint() {
+  const cp = world.checkpoints[world.cpIndex];
+  if (!cp) return null;
+  return { x: cp.x, y: cp.y, z: cp.z };
+}
+
+function inviteDuel() {
+  if (net.status !== 'online') { ui.toast('Онлайн не подключён', 1800); return; }
+  if (session.runOn || session.finished) { ui.toast('Не сейчас — идёт забег', 1800); return; }
+  const others = [...net.others.values()].filter((o) => o.id !== net.id);
+  if (!others.length) { ui.toast('В комнате никого нет', 1800); return; }
+  const o = others[0];
+  const p = duelPoint();
+  if (!p) { ui.toast('Нет чекпоинта', 1800); return; }
+  net.duel(o.id, p.x, p.y, p.z);
+}
+
 window.addEventListener('keydown', (e) => {
-  if (e.target && e.target.tagName === 'INPUT') return; // печатаем ник — не играем
+  if (e.target && e.target.tagName === 'INPUT') return;
   if (e.code === 'Enter' && session.finished) { ui.restart(); return; }
   if (e.code === 'KeyM') ui.toggleMute();
   if (e.code === 'Digit3' && !session.finished) session.setRoute('obby');
+  if (e.code === 'KeyG') {
+    if (duel && duel.state === 'active') return;
+    inviteDuel();
+  }
+  if (e.code === 'KeyJ' && duel && duel.state === 'pending') {
+    duel.state = 'accepting';
+    net.duelAccept(duel.id);
+    ui.hideDuelInvite();
+  }
+  if (e.code === 'KeyK' && duel && duel.state === 'pending') {
+    duel.state = 'declined';
+    net.duelDecline(duel.id);
+    ui.hideDuelInvite();
+  }
 });
 
 window.addEventListener('resize', () => rig.resize());
@@ -155,6 +190,43 @@ net.onAchievements = (list) => {
   const server = new Set(list || []);
   for (const id of before) if (!server.has(id)) net.sendAchievement(id);
 };
+net.onDuelAsk = (m) => {
+  duel = { id: m.id, opponent: m.from, point: m.point, t0: m.t0, deadline: m.deadline, state: 'pending', from: m.name };
+  ui.showDuelInvite(m);
+};
+net.onDuelSent = (m) => {
+  if (duel && duel.state === 'pending') duel.state = 'sent';
+  ui.toast('Вызов отправлен', 1600);
+};
+net.onDuelStart = (m) => {
+  duel = { id: m.id, opponent: m.from === net.id ? m.to : m.from, point: m.point, t0: m.t0, deadline: m.deadline, state: 'active' };
+  ui.showDuelHud(duel);
+};
+net.onDuelEnd = (m) => {
+  duel = null;
+  ui.hideDuelHud();
+  ui.hideDuelInvite();
+  const winner = m.winner;
+  if (winner === net.id) {
+    duelStreak++;
+    ach.note('duel', { outcome: 'win', streak: duelStreak });
+    ui.toast('Победа в дуэли!', 2500);
+  } else if (winner === null) {
+    ui.toast('Дуэль завершилась', 2000);
+  } else {
+    duelStreak = 0;
+    ui.toast('Поражение в дуэли', 2000);
+  }
+  if (m.winner === net.id) ach.note('duel', { outcome: 'participate' });
+};
+net.onDuelStats = (m) => {
+  ui.setDuelStats(m.wins, m.losses);
+};
+net.onDuelErr = (m) => {
+  if (duel) duel = null;
+  ui.toast('Дуэль прервана: ' + (m.reason || 'отклонена'), 2000);
+};
+
 net.onRecords = (records) => {
   const selfId = net.id;
   if (!selfId) return;
@@ -426,6 +498,15 @@ function loop(now) {
     camera.updateProjectionMatrix();
   }
 
+  // дуэль: касание точки после t0
+  if (duel && duel.state === 'active' && performance.now() >= duel.t0) {
+    const d = Math.hypot(player.pos.x - duel.point.x, player.pos.z - duel.point.z);
+    if (Math.abs(player.pos.y - duel.point.y) <= 4 && d <= 3) {
+      net.duelWin(duel.id);
+      duel = null;
+    }
+  }
+
   // зиплайн-блох (S4.2: onZip — один раз на заход, не на каждый кадр)
   let wasZip = false;
   let zipSeen = false;
@@ -506,13 +587,17 @@ function loop(now) {
     }
   }
 
+  if (duel && duel.state === 'active') {
+    const left = Math.max(0, Math.round((duel.deadline - performance.now()) / 1000));
+    ui.updateDuelHud(duel, left);
+  }
   ui.updateFps(dt);
 
   // миникарта: 10 Гц, иначе канвас едыст слишком дорого
   mmT -= dt;
   if (mmT <= 0) {
     mmT = 0.1;
-    minimap.draw(player, session, net, `${session.world.route} · ${session.seed()}`);
+    minimap.draw(player, session, net, `${session.world.route} · ${session.seed()}`, duel && duel.state === 'active' ? duel.point : null);
   }
 
   rig.followSun(player.pos);

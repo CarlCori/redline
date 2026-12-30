@@ -26,7 +26,7 @@ export function createMinimap(world, canvas, opts = {}) {
   const W = () => canvas.width;
   const H = () => canvas.height;
 
-  const draw = (player, session, net, routeLabel) => {
+  const draw = (player, session, net, routeLabel, duelPoint) => {
     const size = Math.min(W(), H());
     if (!size) return;
     const px = player.pos.x, pz = player.pos.z;
@@ -95,6 +95,18 @@ export function createMinimap(world, canvas, opts = {}) {
     };
     pin(190, 200, '1·2', '#e8eef5');
     pin(262, 181, '3', '#a98bff');
+
+    // дуэль: точка-цель (оранжевый круг)
+    if (duelPoint) {
+      const p = at(duelPoint.x, duelPoint.z);
+      if (inside(p, 4)) {
+        g.fillStyle = '#ff8a7a';
+        g.beginPath(); g.arc(p.mx, p.my, 6, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#12161c';
+        g.font = 'bold 10px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText('Д', p.mx, p.my + 0.5);
+      }
+    }
 
     // игрок: треугольник по курсу
     const c = size / 2;

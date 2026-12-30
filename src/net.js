@@ -82,6 +82,19 @@ export class Net {
   // S6: сервер узнаёт о полученной ачивке
   sendAchievement(id) { this.send({ t: 'ach', id }); }
 
+  duel(toId, x, y, z) { this.send({ t: 'duel', to: toId, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, z: Math.round(z * 10) / 10 }); }
+  duelAccept(id) { this.send({ t: 'duelAccept', id }); }
+  duelDecline(id) { this.send({ t: 'duelDecline', id }); }
+  duelWin(id) { this.send({ t: 'duelWin', id }); }
+  requestDuelStats() { this.send({ t: 'duelStats' }); }
+
+  onDuelAsk = null;
+  onDuelSent = null;
+  onDuelStart = null;
+  onDuelEnd = null;
+  onDuelStats = null;
+  onDuelErr = null;
+
   // S4.1: 16/16 маяков — позолоченный аватар (перекрашиваем существующих)
   goldify() {
     this.gold = true;
@@ -196,6 +209,12 @@ export class Net {
     else if (m.t === 'beacons') { this.beacons = m.list || []; this.onBeacons && this.onBeacons(this.beacons); } // S4.1: прогресс маяков с сервера
     else if (m.t === 'achievements') { this.achievements = m.list || []; this.onAchievements && this.onAchievements(this.achievements); } // S6: прогресс ачивок с сервера
     else if (m.t === 'records') { this.records = sortRecords(m.list || []); this.onRecords && this.onRecords(this.records); }
+    else if (m.t === 'duelAsk') { this.onDuelAsk && this.onDuelAsk(m); }
+    else if (m.t === 'duelSent') { this.onDuelSent && this.onDuelSent(m); }
+    else if (m.t === 'duelStart') { this.onDuelStart && this.onDuelStart(m); }
+    else if (m.t === 'duelEnd') { this.onDuelEnd && this.onDuelEnd(m); }
+    else if (m.t === 'duelStats') { this.onDuelStats && this.onDuelStats(m); }
+    else if (m.t === 'duelErr') { this.onDuelErr && this.onDuelErr(m); }
     else if (m.t === 'pong') { this.rt = Math.max(0, Date.now() - (m.c || Date.now())); }
     else if (m.t === 'full') {
       // комната полна: пробуем снова через 5 с — вдруг кто-то выйдет

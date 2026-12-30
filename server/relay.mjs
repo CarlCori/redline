@@ -45,12 +45,19 @@ function openDb(path) {
       PRIMARY KEY(pid, ach_id)
     );
     CREATE INDEX IF NOT EXISTS achievements_pid ON achievements(pid); -- S6: ачивки
+    CREATE TABLE IF NOT EXISTS duels (
+      id TEXT PRIMARY KEY, room TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL,
+      winner TEXT, ms INTEGER, at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS duel_stats (
+      pid TEXT PRIMARY KEY, wins INTEGER NOT NULL DEFAULT 0, losses INTEGER NOT NULL DEFAULT 0
+    );
   `);
   return db;
 }
 
 export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1', server = null,
-  broadcastHz = BROADCAST_HZ, minRunMs = MIN_RUN_MS } = {}) {
+  broadcastHz = BROADCAST_HZ, minRunMs = MIN_RUN_MS, duelMs = 30000, duelAskMs = 15000, duelCooldownMs = 30000, duelCountdownMs = 3000 } = {}) {
   const db = dbPath === ':memory:' ? openDb(':memory:') : openDb(dbPath);
   const qPlayer = db.prepare('SELECT id, name FROM players WHERE id = ?');
   const insPlayer = db.prepare('INSERT INTO players (id, name, created_at, last_seen) VALUES (?,?,?,?)');
@@ -65,8 +72,16 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
   const listBeacons = db.prepare('SELECT beacon_id FROM beacons WHERE pid = ? ORDER BY beacon_id');
   const insAch = db.prepare('INSERT OR IGNORE INTO achievements (player, pid, ach_id, ts) VALUES (?,?,?,?)');
   const listAch = db.prepare('SELECT ach_id FROM achievements WHERE pid = ? ORDER BY ach_id');
+  const insDuel = db.prepare('INSERT INTO duels (id, room, a, b, winner, ms, at) VALUES (?,?,?,?,?,?,?)');
+
+  const incDuelWins = db.prepare('UPDATE duel_stats SET wins = wins + 1 WHERE pid = ?');
+  const incDuelLosses = db.prepare('UPDATE duel_stats SET losses = losses + 1 WHERE pid = ?');
+  const qDuelStats = db.prepare('SELECT wins, losses FROM duel_stats WHERE pid = ?');
+  const ensureDuelStats = db.prepare('INSERT OR IGNORE INTO duel_stats (pid, wins, losses) VALUES (?, 0, 0)');
 
   const rooms = new Map();
+  const duels = new Map(); // id -> { a, b, point, t0, deadline, state }
+  const pending = new Map(); // toId -> { id, from, point, t0, deadline }
   let seq = 1;
   const nowId = () => `p${(seq++).toString(36)}${crypto.randomBytes(2).toString('hex')}`;
 
@@ -212,6 +227,65 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
         insAch.run(me.name, me.id, aid, Date.now());
         return;
       }
+      if (m.t === 'duel') {
+        const to = String(m.to || '').slice(0, 64);
+        if (!to || to === me.id) return;
+        const toMe = r.players.get(to);
+        if (!toMe) return;
+        const x = Number(m.x), y = Number(m.y), z = Number(m.z);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || y < 0 || y > 400 || Math.abs(x) > 2000 || Math.abs(z) > 2000) return;
+        const id = `d${(seq++).toString(36)}${crypto.randomBytes(2).toString('hex')}`;
+        pending.set(to, { id, from: me.id, point: { x, y, z }, t0: Date.now(), deadline: Date.now() + duelAskMs });
+        broadcast(r, { t: 'duelAsk', id, from: me.id, name: me.name, point: { x, y, z }, t0: Date.now(), deadline: Date.now() + duelAskMs });
+        ws.send(JSON.stringify({ t: 'duelSent', id, to: to, point: { x, y, z }, t0: Date.now() }));
+        return;
+      }
+      if (m.t === 'duelAccept') {
+        const id = String(m.id || '').slice(0, 64);
+        const p = pending.get(me.id);
+        if (!p || p.id !== id) return;
+        pending.delete(me.id);
+        const toMe = r.players.get(p.from);
+        if (!toMe) return;
+        const t0 = Date.now();
+        const deadline = t0 + duelMs;
+        duels.set(id, { id, a: p.from, b: me.id, point: p.point, t0, deadline, state: 'active', room: r });
+        broadcast(r, { t: 'duelStart', id, from: p.from, to: me.id, point: p.point, t0, deadline });
+        ws.send(JSON.stringify({ t: 'duelStart', id, from: p.from, to: me.id, point: p.point, t0, deadline }));
+        return;
+      }
+      if (m.t === 'duelDecline') {
+        const id = String(m.id || '').slice(0, 64);
+        const p = pending.get(me.id);
+        if (!p || p.id !== id) return;
+        pending.delete(me.id);
+        broadcast(r, { t: 'duelErr', id, reason: 'declined' });
+        ws.send(JSON.stringify({ t: 'duelErr', id, reason: 'declined' }));
+        return;
+      }
+      if (m.t === 'duelWin') {
+        const id = String(m.id || '').slice(0, 64);
+        const d = duels.get(id);
+        if (!d) return;
+        if (d.state !== 'active') return;
+        if (me.id !== d.a && me.id !== d.b) return;
+        if (Date.now() > d.deadline) return;
+        const winner = me.id;
+        d.state = 'finished';
+        insDuel.run(id, r.key, d.a, d.b, winner, Date.now() - d.t0, Date.now());
+        ensureDuelStats.run(winner);
+        ensureDuelStats.run(d.a === winner ? d.b : d.a);
+        incDuelWins.run(winner);
+        incDuelLosses.run(d.a === winner ? d.b : d.a);
+        broadcast(r, { t: 'duelEnd', id, winner, ms: Date.now() - d.t0 });
+        return;
+      }
+      if (m.t === 'duelStats') {
+        const pid = me.id;
+        const row = qDuelStats.get(pid);
+        ws.send(JSON.stringify({ t: 'duelStats', wins: row ? row.wins : 0, losses: row ? row.losses : 0 }));
+        return;
+      }
       if (m.t === 'history') {
         const list = histRuns.all(me.id, 20).map((x) => ({ route: x.route, seed: x.seed, ms: x.ms, cps: x.cps, at: x.created_at }));
         ws.send(JSON.stringify({ t: 'history', list }));
@@ -225,6 +299,16 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
       if (!me || !r) return;
       if (r.players.get(me.id) !== me) return; // профиль занят другой вкладкой
       r.players.delete(me.id);
+      for (const [id, d] of duels) {
+        if (d.state === 'active' && (d.a === me.id || d.b === me.id)) {
+          d.state = 'finished';
+          broadcast(r, { t: 'duelEnd', id, winner: null, ms: 0 });
+          duels.delete(id);
+        }
+      }
+      for (const [to, p] of pending) {
+        if (p.from === me.id || to === me.id) pending.delete(to);
+      }
       broadcast(r, { t: 'leave', id: me.id });
       if (!r.players.size) r.lastEmpty = Date.now();
     });
@@ -240,6 +324,16 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
   const sweep = setInterval(() => {
     const now = Date.now();
     for (const [key, r] of rooms) if (!r.players.size && now - (r.lastEmpty || now) > ROOM_TTL_MS) rooms.delete(key);
+    for (const [id, d] of duels) {
+      if (d.state === 'active' && now > d.deadline) {
+        d.state = 'finished';
+        broadcast(d.room, { t: 'duelEnd', id, winner: null, ms: 0 });
+        duels.delete(id);
+      }
+    }
+    for (const [to, p] of pending) {
+      if (now > p.deadline) pending.delete(to);
+    }
   }, 30_000);
 
   if (!server) srv.listen(port, host);

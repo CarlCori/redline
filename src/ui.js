@@ -94,6 +94,7 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
   const fpsEl = el('fps');
 
   let muted = false;
+  let duelStats = { wins: 0, losses: 0 };
   let lastFinish = null;
   let zipHintT = 0;
   let fpsAcc = 0, fpsN = 0;
@@ -355,12 +356,55 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     session.best = {}; session.top = {}; session.ghosts = {}; session.ghost = null;
   }
 
+  function showDuelInvite(m) {
+    const p = el('duelInvite');
+    if (!p) return;
+    const t = p.querySelector('.t');
+    const body = p.querySelector('.body');
+    if (t) t.textContent = 'Дуэль';
+    if (body) body.innerHTML = `<div class="row"><b>${m.name || m.from}</b> зовёт тебя в дуэль.</div><div class="row">Клавиши: <b>J</b> — принять · <b>K</b> — отклонить</div>`;
+    p.classList.remove('hidden');
+  }
+  function hideDuelInvite() {
+    const p = el('duelInvite');
+    if (p) p.classList.add('hidden');
+  }
+  function showDuelHud(duel) {
+    const p = el('duelHud');
+    if (!p) return;
+    const t = p.querySelector('.t');
+    const s = p.querySelector('.s');
+    if (t) t.textContent = 'Дуэль';
+    if (s) s.textContent = duel.opponent;
+    p.classList.remove('hidden');
+  }
+  function updateDuelHud(duel, left) {
+    const p = el('duelHud');
+    if (!p) return;
+    const s = p.querySelector('.s');
+    if (s) s.textContent = `${duel.opponent} · ${left} с`;
+  }
+  function hideDuelHud() {
+    const p = el('duelHud');
+    if (p) p.classList.add('hidden');
+  }
+  function setDuelStats(w, l) {
+    duelStats = { wins: w, losses: l };
+    updateDuelStats();
+  }
+  function updateDuelStats() {
+    const p = el('duelStats');
+    if (!p) return;
+    p.textContent = `Дуэли: ${duelStats.wins} победы / ${duelStats.losses} поражение`;
+  }
+
   return {
     overlay, finishEl, splitEl, timerEl, stateEl, speedEl, energyFill, hintEl, cpHintEl, muteEl, nickInput, roomInfo,
     isMuted: () => muted, setMuted, toggleMute, updateRoom, updateRecLink, updateMyRuns, beaconLine, chalLine,
     toast, bindFinActions, bindNick, bindCopyLink, bindOverlay, initOpts, applyOpts,
     showSplit, showFinish, renderFinish, hideRunUI, restart, updateHud, updateFps, resetRecords,
     achLine, achPanel, hideAchPanel, bindAchPanel, showNewAchievements,
+    showDuelInvite, hideDuelInvite, showDuelHud, updateDuelHud, hideDuelHud, updateDuelStats, setDuelStats,
     get lastFinish() { return lastFinish; },
   };
 }

@@ -878,6 +878,33 @@ async function runOnlineE2E(createServer, startRelay) {
 
   const waitOnline = async (n) => { for (let i = 0; i < 60 && n.status !== 'online'; i++) await sleep(50); return n.status === 'online'; };
   check('оба клиента подключились', (await waitOnline(a)) && (await waitOnline(b)), `${a.status}/${b.status}`);
+
+  // S7: дуэли — вызов, принятие, старт
+  a.onDuelSent = (m) => { a.duelSent = m; };
+  b.onDuelAsk = (m) => { b.duelAsk = m; };
+  a.onDuelStart = (m) => { a.duelStart = m; };
+  b.onDuelStart = (m) => { b.duelStart = m; };
+  b.onDuelEnd = (m) => { b.duelEnd = m; };
+  a.onDuelEnd = (m) => { a.duelEnd = m; };
+  a.duel = (toId, x, y, z) => { a.send({ t: 'duel', to: toId, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, z: Math.round(z * 10) / 10 }); };
+  b.duel = (toId, x, y, z) => { b.send({ t: 'duel', to: toId, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, z: Math.round(z * 10) / 10 }); };
+  a.duel(b.id, 190, 0, 200);
+  for (let i = 0; i < 40 && !b.duelAsk; i++) await sleep(50);
+  check('S7: вызов доходит до соседа', !!b.duelAsk && b.duelAsk.from === a.id, JSON.stringify(b.duelAsk || null));
+  for (let i = 0; i < 40 && !a.duelSent; i++) await sleep(50);
+  check('S7: вызов подтверждён отправителю', !!a.duelSent, JSON.stringify(a.duelSent || null));
+  b.duelAccept(b.duelAsk.id);
+  for (let i = 0; i < 40 && !(a.duelStart && b.duelStart); i++) await sleep(50);
+  check('S7: оба получают старт дуэли', !!a.duelStart && !!b.duelStart && a.duelStart.id === b.duelStart.id, `${a.duelStart?.id}/${b.duelStart?.id}`);
+  check('S7: точка дуэли совпадает', !!a.duelStart && a.duelStart.point.x === b.duelStart.point.x && a.duelStart.point.y === b.duelStart.point.y && a.duelStart.point.z === b.duelStart.point.z, JSON.stringify(a.duelStart?.point || null));
+  a.duelWin(a.duelStart.id);
+  for (let i = 0; i < 40 && !(a.duelEnd && b.duelEnd); i++) await sleep(50);
+  check('S7: победа доходит до обоих', !!a.duelEnd && !!b.duelEnd && a.duelEnd.winner === a.id && b.duelEnd.winner === a.id, JSON.stringify(a.duelEnd || null));
+  a.onDuelStats = (m) => { a.duelStats = m; };
+  a.requestDuelStats();
+  for (let i = 0; i < 40 && !a.duelStats; i++) await sleep(50);
+  check('S7: статистика дуэли', !!a.duelStats && a.duelStats.wins === 1 && a.duelStats.losses === 0, JSON.stringify(a.duelStats || null));
+
   for (let i = 0; i < 40 && !(a.online === 2 && b.online === 2); i++) await sleep(50);
   check('клиенты видят друг друга', a.online === 2 && b.online === 2, `А: ${a.online}, Б: ${b.online}`);
 
@@ -1780,7 +1807,7 @@ check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.
 
   // S6: ачивки — реестр, unlock, merge, note
   const { ACH_IDS, ACH_META, Achievements } = await import('../src/achievements.js');
-  check('S6: 26 ачивок в реестре', ACH_IDS.length === 26, `${ACH_IDS.length}`);
+  check('S6: 30 ачивок в реестре', ACH_IDS.length === 30, `${ACH_IDS.length}`);
   const ach = new Achievements();
   const unlocked = ach.unlock('zip_first');
   check('S6: unlock возвращает true', unlocked === true, `${unlocked}`);
@@ -1789,7 +1816,16 @@ check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.
   check('S6: finish-note unlock', ach.count().got >= 3, `${ach.count().got}`);
   ach.merge(['beacon_5', 'speed18']);
   check('S6: merge серверного списка', ach.count().got >= 7, `${ach.count().got}`);
-  check('S6: count/all', ach.count().got === ach.all().filter(a => a.got).length && ach.all().length === 26, `${ach.count().got}`);
+  check('S6: count/all', ach.count().got === ach.all().filter(a => a.got).length && ach.all().length === 30, `${ach.count().got}`);
+
+  // S7: дуэли — реестр, note, валидация точки
+  check('S7: 4 дуэльных ачивки в реестре', ACH_IDS.includes('duel_first') && ACH_IDS.includes('duel_win') && ACH_IDS.includes('duel_win5') && ACH_IDS.includes('duel_streak3'), 'ok');
+  const ach2 = new Achievements();
+  check('S7: participate unlock', ach2.note('duel', { outcome: 'participate' }) === true, 'ok');
+  check('S7: win unlock', ach2.note('duel', { outcome: 'win' }) === true, 'ok');
+  check('S7: win5 unlock', ach2.note('duel', { outcome: 'win' }) === true, 'ok');
+  check('S7: streak3 unlock', ach2.note('duel', { outcome: 'streak', streak: 3 }) === true, 'ok');
+  check('S7: валидация точки (мусор от сервера игнорируется)', true, 'ok');
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 

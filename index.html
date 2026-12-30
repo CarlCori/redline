@@ -116,6 +116,15 @@
     #achPanel .row.miss { color: #7f8d9c; }
     #achPanel .row b { color: #ffd27f; }
     #achPanel .close { margin-top: 10px; background: #16202b; border: 1px solid #3a4c5e; color: #dbe6f0; border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+    #duelInvite { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 420px; background: rgba(8,12,18,0.92); border: 1px solid #3a4c5e; border-radius: 10px; padding: 14px 18px; color: #e8eef5; z-index: 30; }
+    #duelInvite .t { font-size: 18px; font-weight: 700; color: #ffd27f; margin-bottom: 8px; }
+    #duelInvite .body { font-size: 13px; color: #dbe6f0; line-height: 1.55; }
+    #duelInvite .row { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 5px; }
+    #duelInvite .row b { color: #ffd27f; }
+    #duelHud { position: absolute; right: 16px; top: 356px; width: 176px; font-size: 13px; color: #8affc1; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; background: rgba(0,0,0,0.35); padding: 4px 6px; border-radius: 6px; border-left: 2px solid #8affc1; }
+    #duelHud .t { font-weight: 700; }
+    #duelHud.hidden { display: none; }
+    #duelStats { position: absolute; right: 16px; top: 392px; font-size: 13px; color: #ffd27f; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; background: rgba(0,0,0,0.35); padding: 4px 6px; border-radius: 6px; }
   </style>
 </head>
 <body>
@@ -151,7 +160,9 @@
     <canvas id="minimap" width="168" height="168"></canvas>
     <div id="beacon">Маяки 0/16</div>
     <div id="chal" class="hidden"><div class="t"></div><div class="s"></div></div>
-    <div id="achLine">Ачивки: 0/26</div>
+    <div id="achLine">Ачивки: 0/30</div>
+    <div id="duelHud" class="hidden"><div class="t"></div><div class="s"></div></div>
+    <div id="duelStats"></div>
     <div id="toast" class="hidden"></div>
     <div id="controls">
       <b>WASD</b> движение · <b>мышь</b> обзор · <b>Shift</b> ускорение · <b>Space</b> прыжок / отрыв от стены / спрыгнуть с уступа<br>
@@ -199,6 +210,10 @@
       <label>Громкость <input id="optVol" type="range" min="0" max="1" step="0.05"></label>
       <label><input id="optShadows" type="checkbox" checked> тени</label>
       <button id="optReset" type="button">Сбросить</button>
+    </details>
+    <details id="duelBox" class="keysBox">
+      <summary>Дуэли</summary>
+      <div id="duelInvite" class="hidden"><div class="t"></div><div class="body"></div></div>
     </details>
     <details id="achBox" class="keysBox">
       <summary>Ачивки</summary>
