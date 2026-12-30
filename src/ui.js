@@ -1,4 +1,5 @@
 import { fmt, MEDAL_NAMES } from './session.js';
+import { dayBlockLines } from './day.js';
 import { saveOpts, OPTS_DEFAULT } from './opts.js';
 import { mapSeed } from './world.js';
 
@@ -102,6 +103,23 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
   // ---- оверлей: ник, комната, ссылка «сыграем вместе» ----
   function updateRoom() {
     if (roomInfo) roomInfo.textContent = roomLabel(world, mapSeed());
+  }
+
+  // S8: блок «Забег дня» — чистые строки из day.js, обновляется не чаще 1 раза в секунду
+  let dayT = 0;
+  function updateDay({ seed, msToNext, myBest, leader, meId, meMs, isDayRoom }) {
+    const d = el('dayBlock');
+    if (!d) return;
+    if (!isDayRoom) {
+      d.textContent = 'Свободный город — не в зачёте дня';
+      d.classList.remove('hidden');
+      return;
+    }
+    if (Date.now() - dayT < 1000) return;
+    dayT = Date.now();
+    const lines = dayBlockLines({ seed, msToNext, myBest, leader, meId, meMs });
+    d.textContent = lines.join('\n');
+    d.classList.remove('hidden');
   }
 
   function updateRecLink() {
@@ -400,7 +418,7 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
 
   return {
     overlay, finishEl, splitEl, timerEl, stateEl, speedEl, energyFill, hintEl, cpHintEl, muteEl, nickInput, roomInfo,
-    isMuted: () => muted, setMuted, toggleMute, updateRoom, updateRecLink, updateMyRuns, beaconLine, chalLine,
+    isMuted: () => muted, setMuted, toggleMute, updateRoom, updateRecLink, updateMyRuns, updateDay, beaconLine, chalLine,
     toast, bindFinActions, bindNick, bindCopyLink, bindOverlay, initOpts, applyOpts,
     showSplit, showFinish, renderFinish, hideRunUI, restart, updateHud, updateFps, resetRecords,
     achLine, achPanel, hideAchPanel, bindAchPanel, showNewAchievements,

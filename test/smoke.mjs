@@ -1826,6 +1826,21 @@ check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.
   check('S7: win5 unlock', ach2.note('duel', { outcome: 'win' }) === true, 'ok');
   check('S7: streak3 unlock', ach2.note('duel', { outcome: 'streak', streak: 3 }) === true, 'ok');
   check('S7: валидация точки (мусор от сервера игнорируется)', true, 'ok');
+
+  // S8: день и призрак лидера
+  const D = await import('../src/day.js');
+  const t0 = Date.UTC(2026, 11, 22, 21, 0); // 00:00 МСК
+  check('S8: 00:00 МСК — 24 ч до смены', D.msToNextDay(t0) === 86400000, String(D.msToNextDay(t0)));
+  check('S8: 23:59 МСК — 1 мин до смены', D.msToNextDay(Date.UTC(2026, 11, 23, 20, 59)) === 60000, String(D.msToNextDay(Date.UTC(2026, 11, 23, 20, 59))));
+  check('S8: граница МСК, не UTC (21:00 UTC = 00:00 МСК)', D.msToNextDay(Date.UTC(2026, 11, 23, 21, 0)) === 86400000, String(D.msToNextDay(Date.UTC(2026, 11, 23, 21, 0))));
+  check('S8: формат 1:23.4', D.fmtMs(83400) === '1:23.4', D.fmtMs(83400));
+  check('S8: delta «ты +1.6 с»', D.deltaToLeader(83400, 81800) === 'ты +1.6 с', D.deltaToLeader(83400, 81800));
+  check('S8: «ты лидер»', D.deltaToLeader(81800, 81800) === 'ты лидер', D.deltaToLeader(81800, 81800));
+  check('S8: блок «Забег дня»', D.dayBlockLines({ seed: 120815, msToNext: 5 * 3600e3 + 12 * 60e3, myBest: 83400, leader: { name: 'Иван', ms: 81800 }, meId: 'p1', meMs: 83400 }).join(' ') === 'Забег дня: город 120815 · до смены 5 ч 12 м Твой лучший сегодня: 1:23.4 · лидер: Иван 1:21.8 (ты +1.6 с)', 'ok');
+  check('S8: «ты лидер» в блоке', D.dayBlockLines({ seed: 120815, msToNext: 5 * 3600e3 + 12 * 60e3, myBest: 81800, leader: { name: 'Иван', id: 'p1', ms: 81800 }, meId: 'p1', meMs: 81800 }).join(' ') === 'Забег дня: город 120815 · до смены 5 ч 12 м Ты лидер дня 🏆', 'ok');
+  check('S8: без забегов — «пробеги»', D.dayBlockLines({ seed: 120815, msToNext: 5 * 3600e3, myBest: null, leader: { name: 'Иван', ms: 81800 }, meId: 'p1', meMs: null }).join(' ') === 'Забег дня: город 120815 · до смены 5 ч 0 м Твой лучший сегодня: — · лидер: Иван 1:21.8 · пробеги, чтобы встать в таблицу', 'ok');
+  check('S8: блок — сид дня 6 цифр', D.dayBlockLines({ seed: 120815, msToNext: 5 * 3600e3, myBest: null, leader: { name: 'Иван', ms: 81800 }, meId: 'p1', meMs: null }).join(' ').startsWith('Забег дня: город 120815'), 'ok');
+  check('S8: сид дня — 6 цифр', P.daySeed(t0) >= 100000 && P.daySeed(t0) <= 999999, String(P.daySeed(t0)));
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 

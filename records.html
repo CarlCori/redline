@@ -45,8 +45,9 @@
     try {
       const r = await fetch('api/records?' + p.toString(), { cache: 'no-store' });
       const j = await r.json();
+      const meId = new URLSearchParams(location.search).get('me') || '';
       tb.innerHTML = (j.list || []).map((x, i) =>
-        `<tr><td class="n">${i + 1}</td><td>${escapeHtml(x.name)}</td><td class="t">${fmt(x.ms)}</td><td>${x.cps}</td></tr>`).join('');
+        `<tr><td class="n">${i + 1}</td><td>${escapeHtml(x.name)}${x.id && meId && x.id === meId ? ' (ты)' : ''}</td><td class="t">${fmt(x.ms)}</td><td>${x.cps}</td></tr>`).join('');
       st.textContent = (j.list || []).length ? '' : 'В этой комнате ещё никто не финишировал.';
     } catch (e) { st.textContent = 'Сервер рекордов недоступен.'; }
   }

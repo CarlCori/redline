@@ -66,7 +66,11 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
   const insSession = db.prepare('INSERT INTO sessions (token, player, expires) VALUES (?,?,?)');
   const touchSession = db.prepare('UPDATE sessions SET expires = ? WHERE token = ?');
   const insRun = db.prepare('INSERT INTO runs (player, pid, route, seed, ms, cps, created_at) VALUES (?,?,?,?,?,?,?)');
-  const topRuns = db.prepare('SELECT player, ms, cps FROM runs WHERE route = ? AND seed = ? ORDER BY ms ASC, cps ASC LIMIT ?');
+  const topRuns = db.prepare('SELECT player, pid, ms, cps FROM runs WHERE route = ? AND seed = ? ORDER BY ms ASC, cps ASC LIMIT ?');
+  const ghostsTable = db.prepare('CREATE TABLE IF NOT EXISTS ghosts (room TEXT PRIMARY KEY, pid TEXT, name TEXT, ms INTEGER, pts TEXT, at INTEGER)');
+  ghostsTable.run();
+  const insGhost = db.prepare('INSERT OR REPLACE INTO ghosts (room, pid, name, ms, pts, at) VALUES (?,?,?,?,?,?)');
+  const qGhost = db.prepare('SELECT room, pid, name, ms, pts, at FROM ghosts WHERE room = ?');
   const histRuns = db.prepare('SELECT route, seed, ms, cps, created_at FROM runs WHERE pid = ? ORDER BY created_at DESC LIMIT ?');
   const insBeacon = db.prepare('INSERT OR IGNORE INTO beacons (player, pid, beacon_id, at) VALUES (?,?,?,?)'); // S4.1
   const listBeacons = db.prepare('SELECT beacon_id FROM beacons WHERE pid = ? ORDER BY beacon_id');
@@ -80,6 +84,7 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
   const ensureDuelStats = db.prepare('INSERT OR IGNORE INTO duel_stats (pid, wins, losses) VALUES (?, 0, 0)');
 
   const rooms = new Map();
+  const ghostLast = new Map(); // pid -> время последнего ghost-сообщения
   const duels = new Map(); // id -> { a, b, point, t0, deadline, state }
   const pending = new Map(); // toId -> { id, from, point, t0, deadline }
   let seq = 1;
@@ -97,7 +102,7 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
   };
   const recordsOf = (key, limit = 10) => {
     const [route, seed] = key.split(':');
-    return sortRecords(topRuns.all(route, Number(seed), limit).map((x) => ({ name: x.player, ms: x.ms, cps: x.cps })));
+    return sortRecords(topRuns.all(route, Number(seed), limit).map((x) => ({ name: x.player, id: x.pid, ms: x.ms, cps: x.cps })));
   };
   const sendRecords = (r) => broadcast(r, { t: 'records', list: recordsOf(r.key) });
 
@@ -126,13 +131,22 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
       if (!pid) return send(400, { error: 'нужен pid' });
       return send(200, { pid, list: listAch.all(pid).map((r) => ({ id: r.ach_id, ts: Date.now() })) });
     }
+    if (u.pathname === '/redline/api/ghost') { // S8: траектория лучшего забега комнаты
+      const route = (u.searchParams.get('route') || 'course').slice(0, 24);
+      const seed = Number(u.searchParams.get('seed') || 0) || 0;
+      const g = qGhost.get(roomKey(route, seed));
+      if (!g) return send(200, { route, seed, ms: 0 });
+      let pts = null;
+      try { pts = JSON.parse(g.pts); } catch { pts = null; }
+      return send(200, { route, seed, ms: g.ms, name: g.name, pts });
+    }
     return send(404, { error: 'нет такого endpoint' });
   };
 
   // ---- WebSocket ----
   // один http-сервер: API по /redline/api и WebSocket по /redline/ws
   const srv = server || http.createServer((req, res) => api(req, res));
-  const wss = new WebSocketServer({ server: srv, maxPayload: 4096 });
+  const wss = new WebSocketServer({ server: srv, maxPayload: 65536 });
 
   const issue = (name) => {
     const id = nowId(), token = crypto.randomBytes(16).toString('hex'), t = Date.now();
@@ -290,6 +304,38 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
         const list = histRuns.all(me.id, 20).map((x) => ({ route: x.route, seed: x.seed, ms: x.ms, cps: x.cps, at: x.created_at }));
         ws.send(JSON.stringify({ t: 'history', list }));
         return;
+      }
+      if (m.t === 'ghost') { // S8: траектория лучшего забега комнаты
+        const route = String(m.route || 'course').slice(0, 24);
+        const seed = Number.isFinite(+m.seed) ? +m.seed : 0;
+        const ms = Number(m.ms);
+        const pts = Array.isArray(m.pts) ? m.pts : null;
+        if (!route || !Number.isFinite(seed) || !Number.isFinite(ms) || ms < 0 || !pts || pts.length < 2 || pts.length > 600) return;
+        const clean = [];
+        for (const p of pts) {
+          if (!Array.isArray(p) || p.length < 3) return;
+          const x = Number(p[0]), y = Number(p[1]), z = Number(p[2]);
+          if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || Math.abs(x) > 5000 || Math.abs(z) > 5000 || y < -5 || y > 400) return;
+          clean.push([Math.round(x * 10) / 10, Math.round(y * 10) / 10, Math.round(z * 10) / 10]);
+        }
+        const key = roomKey(route, seed);
+        const last = ghostLast.get(me.id) || 0;
+        if (Date.now() - last < 5000) return; // не более одного ghost в 5 с
+        ghostLast.set(me.id, Date.now());
+        const cur = qGhost.get(key);
+        if (!cur || ms < cur.ms) {
+          insGhost.run(key, me.id, me.name, Math.round(ms), JSON.stringify(clean), Date.now());
+        }
+        return;
+      }
+      if (m.t === 'ghostReq') { // S8: запрос призрака комнаты
+        const route = String(m.route || 'course').slice(0, 24);
+        const seed = Number.isFinite(+m.seed) ? +m.seed : 0;
+        const g = qGhost.get(roomKey(route, seed));
+        if (!g) return ws.send(JSON.stringify({ t: 'ghost', room: roomKey(route, seed), ms: 0 }));
+        let pts = null;
+        try { pts = JSON.parse(g.pts); } catch { pts = null; }
+        return ws.send(JSON.stringify({ t: 'ghost', room: roomKey(route, seed), ms: g.ms, name: g.name, pts }));
       }
       if (m.t === 'ping') { alive = Date.now(); ws.send(JSON.stringify({ t: 'pong', c: m.c, now: Date.now() })); return; }
     });

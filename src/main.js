@@ -7,7 +7,9 @@ import { Net, wsUrl } from './net.js';
 import { Session } from './session.js';
 import { daySeed } from './protocol.js';
 import { loadOpts, optsFromUrl } from './opts.js';
-import { loadGhosts, saveGhosts } from './ghost.js';
+import { loadGhosts, saveGhosts, Ghost, ghostFor } from './ghost.js';
+import { roomKey } from './protocol.js';
+import { msToNextDay, leaderOf } from './day.js';
 import { buildAvatar } from './avatar.js';
 import { createNav } from './nav.js';
 import { createMinimap } from './minimap.js';
@@ -111,6 +113,8 @@ const net = new Net({
 });
 net.connect();
 let wasRunOn = false;
+let leaderGhost = null;
+net.requestGhost(session.world.route, session.seed());
 
 const ui = createUI({ world, player, session, net, input, audio, opts, renderer, sun, nav });
 
@@ -120,6 +124,13 @@ let mmT = 0;
 
 // призрак лучшего забега: полупрозрачный аватар, едет по записанной траектории (E2)
 const ghostAv = buildAvatar(0, 'призрак');
+// S8: призрак лидера дня — другой оттенок (янтарный), отдельный аватар
+const leaderGhostAv = buildAvatar(0, 'лидер');
+leaderGhostAv.group.traverse((o) => {
+  if (o.material) { o.material.transparent = true; o.material.opacity = 0.55; o.material.depthWrite = false; o.material.color.setHex(0xffb000); }
+});
+leaderGhostAv.group.visible = false;
+scene.add(leaderGhostAv.group);
 ghostAv.group.traverse((o) => {
   if (o.material) { o.material.transparent = true; o.material.opacity = 0.4; o.material.depthWrite = false; }
 });
@@ -234,6 +245,13 @@ net.onRecords = (records) => {
   if (idx === 0) ach.note('dayTop', { isTop: true });
 };
 
+// S8: призрак лидера дня — запрашиваем при подключении и после финиша
+net.onGhost = (g) => {
+  if (!g || !Array.isArray(g.pts) || g.pts.length < 2) { leaderGhost = null; return; }
+  if (g.room !== roomKey(session.world.route, session.seed())) { leaderGhost = null; return; }
+  leaderGhost = new Ghost({ t: g.ms, seed: session.seed(), s: g.pts });
+};
+
 // ---- DOM-реакция на события забега (вся логика — в Session) ----
 session.onSplit = (s) => { ui.showSplit(s); };
 ach.onReport = (id) => { if (net.status === 'online') net.sendAchievement(id); };
@@ -245,6 +263,9 @@ ach.onUnlock = ({ id, title }) => {
 session.onFinish = ({ time, best, record, splits, top, placement, medal }) => {
   ui.showFinish({ time, best, record, splits, top, placement, medal });
   if (net.status === 'online') net.finishRun(world.cpIndex);
+  if (net.status === 'online' && record && session.rec.length >= 2) {
+    net.sendGhost(session.world.route, session.seed(), time, session.rec);
+  }
   // финиш: снимаем захват мыши — карточку с временем и таблицей видно,
   // клик продолжает забег, R начинает заново
   if (document.exitPointerLock) document.exitPointerLock();
@@ -465,6 +486,28 @@ function loop(now) {
     ghostAv.group.position.set(gh.pos.x, gh.pos.y, gh.pos.z);
     ghostAv.update(dt, 6, false);
   }
+  // S8: призрак лидера дня — отдельный аватар, не показывать если это тот же забег
+  if (leaderGhost && leaderGhost.active && (!gh || leaderGhost.data.seed !== gh.data.seed || leaderGhost.data.s.length !== gh.data.s.length || leaderGhost.data.s[0][0] !== gh.data.s[0][0])) {
+    leaderGhostAv.group.visible = true;
+    leaderGhostAv.group.position.set(leaderGhost.pos.x, leaderGhost.pos.y, leaderGhost.pos.z);
+    leaderGhostAv.update(dt, 6, false);
+  } else {
+    leaderGhostAv.group.visible = false;
+  }
+  // S8: призрак лидера виден только если его время не хуже моего лучшего
+  if (leaderGhost && leaderGhost.active && session.best[session.world.route] != null && leaderGhost.data.t > session.best[session.world.route]) {
+    leaderGhostAv.group.visible = false;
+  }
+  // S8: блок «Забег дня» — обновляется не чаще 1 раза в секунду
+  const daySeedValue = daySeed();
+  const isDayRoom = session.seed() === daySeedValue;
+  const msToNext = msToNextDay(Date.now());
+  const records = net.info().records || [];
+  const leader = leaderOf(records);
+  const meId = net.id;
+  const myBest = session.best[session.world.route];
+  const meMs = myBest != null ? myBest * 1000 : null;
+  ui.updateDay({ seed: session.seed(), msToNext, myBest: meMs, leader, meId, meMs, isDayRoom });
   ui.updateHud({ dt, paused });
   nav.updateNav();
 

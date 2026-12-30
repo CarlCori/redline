@@ -72,6 +72,10 @@ export class Net {
 
   // история моих забегов — приходит сервером по запросу
   requestHistory() { this.send({ t: 'history' }); }
+  // S8: траектория лучшего забега комнаты
+  sendGhost(route, seed, ms, pts) { this.send({ t: 'ghost', route, seed, ms: Math.round(ms), pts }); }
+  requestGhost(route, seed) { this.send({ t: 'ghostReq', route, seed }); }
+  onGhost = null;
   // S4.1: сервер узнаёт о подобранном маяке
 
   beacon(id) { this.send({ t: 'beacon', id }); }
@@ -209,6 +213,7 @@ export class Net {
     else if (m.t === 'beacons') { this.beacons = m.list || []; this.onBeacons && this.onBeacons(this.beacons); } // S4.1: прогресс маяков с сервера
     else if (m.t === 'achievements') { this.achievements = m.list || []; this.onAchievements && this.onAchievements(this.achievements); } // S6: прогресс ачивок с сервера
     else if (m.t === 'records') { this.records = sortRecords(m.list || []); this.onRecords && this.onRecords(this.records); }
+    else if (m.t === 'ghost') { this.ghost = m; this.onGhost && this.onGhost(m); }
     else if (m.t === 'duelAsk') { this.onDuelAsk && this.onDuelAsk(m); }
     else if (m.t === 'duelSent') { this.onDuelSent && this.onDuelSent(m); }
     else if (m.t === 'duelStart') { this.onDuelStart && this.onDuelStart(m); }
