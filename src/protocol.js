@@ -11,6 +11,18 @@ export const MIN_RUN_MS = 8000;     // забег короче — не засч
 // сколько чекпоинтов пройдено у маршрута: финиш с меньшим числом не записываем
 export const CPS_NEED = { course: 9, roofs: 8, obby: 25, obby2: 60 };
 
+// S6: реестр ачивок — единственный источник правды для валидации
+export const ACH_IDS = [
+  'first_run', 'course_finish', 'roofs_finish', 'obby_finish', 'obby2_finish',
+  'clean_run', 'medal_bronze', 'medal_silver', 'medal_gold', 'pb',
+  'ghost_beat', 'zip_first', 'zip_streak3', 'zip_10', 'wallrun',
+  'roof_top', 'speed18', 'beacon_5', 'beacon_all', 'challenge_5',
+  'streak_3', 'streak_7', 'room_2', 'history_10', 'day_top', 'marathon_day',
+];
+
+// S6: id ачивки валидируется по реестру
+export function isAchId(id) { return ACH_IDS.includes(id); }
+
 // «забег дня»: общий сид на календарный день по МСК — свои бегут один город в сутки
 export const DAY_TZ = 3; // UTC+3
 export function daySeed(t = Date.now()) {

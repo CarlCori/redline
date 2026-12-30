@@ -1,0 +1,12 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ headless: true });
+const page = await browser.newPage();
+page.goto('http://localhost:5173/?debug=1');
+  await page.waitForTimeout(3000);
+const r = await page.evaluate(`window.__dbg ? { frames: window.__dbg.frames, input: window.__dbg.input, player: window.__dbg.player ? window.__dbg.player.state : null } : null`);
+console.log('frames:', r?.frames, 'input:', r?.input, 'player:', r?.player);
+const r2 = await page.evaluate('window.__dbg.frames');
+console.log('frames2:', r2);
+const r3 = await page.evaluate('window.__dbg.player && window.__dbg.player.state');
+console.log('player state:', r3);
+await browser.close();

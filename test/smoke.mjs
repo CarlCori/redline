@@ -1777,6 +1777,19 @@ check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.
   check('limbs: коллайдеров не добавляет', cw.colliders.length === n0, `${n0}`);
 }
 
+
+  // S6: ачивки — реестр, unlock, merge, note
+  const { ACH_IDS, ACH_META, Achievements } = await import('../src/achievements.js');
+  check('S6: 26 ачивок в реестре', ACH_IDS.length === 26, `${ACH_IDS.length}`);
+  const ach = new Achievements();
+  const unlocked = ach.unlock('zip_first');
+  check('S6: unlock возвращает true', unlocked === true, `${unlocked}`);
+  check('S6: дубликат не повторяется', ach.unlock('zip_first') === false, 'false');
+  const n = ach.note('finish', { route: 'course', time: 20, medal: 'gold', record: true, best: 20, prevBest: 30, deaths: 0, respawns: 0, ghost: { t: 25 } });
+  check('S6: finish-note unlock', ach.count().got >= 3, `${ach.count().got}`);
+  ach.merge(['beacon_5', 'speed18']);
+  check('S6: merge серверного списка', ach.count().got >= 7, `${ach.count().got}`);
+  check('S6: count/all', ach.count().got === ach.all().filter(a => a.got).length && ach.all().length === 26, `${ach.count().got}`);
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 

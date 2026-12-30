@@ -116,7 +116,29 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     b.classList.toggle('all', n >= 16);
   }
 
+  // S6: строка ачивок «Ачивки: N/26»
+  function achLine(n, total) {
+    const a = el('achLine');
+    if (!a) return;
+    a.textContent = `Ачивки: ${n}/${total}`;
+  }
+
   // S4.2: HUD вызова города — заголовок и строка прогресса/таймера
+  function achPanel(list) {
+    const p = el('achPanel');
+    if (!p) return;
+    const got = list.filter((x) => x.got).length;
+    const t = p.querySelector('.t');
+    const body = p.querySelector('.body');
+    if (t) t.textContent = `Ачивки ${got}/${list.length}`;
+    if (body) body.innerHTML = list.map((x) => `<div class="row ${x.got ? 'got' : 'miss'}">${x.got ? '✓' : '·'} <b>${x.title}</b> — ${x.desc}</div>`).join('');
+    p.classList.remove('hidden');
+  }
+  function hideAchPanel() {
+    const p = el('achPanel');
+    if (p) p.classList.add('hidden');
+  }
+
   function chalLine(title, sub) {
     const c = el('chal');
     if (!c) return;
@@ -175,8 +197,21 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     });
   }
 
+  // панель ачивок: клик по summary открывает, клик по «Закрыть» закрывает
+  function bindAchPanel() {
+    const p = el('achPanel');
+    const box = el('achBox');
+    if (!box || !p) return;
+    p.querySelector('.close')?.addEventListener('click', () => p.classList.add('hidden'));
+    box.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('input, button, details, summary, label, a')) return;
+      p.classList.remove('hidden');
+    });
+  }
+
   // клик по оверлею захватывает мышь, но не по полям и кнопкам
   function bindOverlay() {
+    bindAchPanel();
     overlay.addEventListener('click', (e) => {
       if (e.target && e.target.closest && e.target.closest('input, button, details, summary, label, a')) return;
       audio.unlock();
@@ -241,6 +276,12 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     finishTitleEl.textContent = finishTitle(lastFinish.record);
     finishBody.textContent = finishText(lastFinish, net.info().records);
     updateRecLink();
+  }
+
+  function showNewAchievements(names) {
+    if (!names || !names.length) return;
+    const el = document.getElementById('finishBody');
+    if (el) el.textContent = el.textContent + '\n\n🏆 Новые ачивки: ' + names.join(', ');
   }
 
   function showFinish(data) {
@@ -319,6 +360,7 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     isMuted: () => muted, setMuted, toggleMute, updateRoom, updateRecLink, updateMyRuns, beaconLine, chalLine,
     toast, bindFinActions, bindNick, bindCopyLink, bindOverlay, initOpts, applyOpts,
     showSplit, showFinish, renderFinish, hideRunUI, restart, updateHud, updateFps, resetRecords,
+    achLine, achPanel, hideAchPanel, bindAchPanel, showNewAchievements,
     get lastFinish() { return lastFinish; },
   };
 }

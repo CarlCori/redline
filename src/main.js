@@ -12,6 +12,7 @@ import { buildAvatar } from './avatar.js';
 import { createNav } from './nav.js';
 import { createMinimap } from './minimap.js';
 import { Challenges } from './challenges.js';
+import { Achievements, ACH_IDS } from './achievements.js';
 import { createUI } from './ui.js';
 import { createSceneRig } from './scene.js';
 import { createLimbs } from './limbs.js';
@@ -19,6 +20,7 @@ import { createLimbs } from './limbs.js';
 // ---------------- рендер ----------------
 
 const app = document.getElementById('app');
+let lastWall = false;
 
 // настройки игрока: localStorage + ?sens/&fov/&shadows
 const opts = { ...loadOpts(), ...optsFromUrl(location.search) };
@@ -71,6 +73,7 @@ const nav = createNav({
   navEl: el('nav'), arrowEl: el('arrow'), navText: el('navText'), cpHintEl: el('cpHint'),
 });
 
+const ach = new Achievements();
 const session = new Session({
   world, player,
   best: readJSON('redline.best'), top: readJSON('redline.top'),
@@ -143,8 +146,30 @@ window.addEventListener('keydown', (e) => {
 
 window.addEventListener('resize', () => rig.resize());
 
+// ---- ачивки (S6) ----
+// при подключении: сливаем серверный список с локальным и шлём локальные, которых нет на сервере
+net.onAchievements = (list) => {
+  const before = [...ach.got];
+  ach.merge(list);
+  // локальные, которых нет на сервере, шлём (прогресс не теряется при первом онлайне)
+  const server = new Set(list || []);
+  for (const id of before) if (!server.has(id)) net.sendAchievement(id);
+};
+net.onRecords = (records) => {
+  const selfId = net.id;
+  if (!selfId) return;
+  const idx = records.findIndex((e) => e.id === selfId || e.name === net.name);
+  if (idx === 0) ach.note('dayTop', { isTop: true });
+};
+
 // ---- DOM-реакция на события забега (вся логика — в Session) ----
 session.onSplit = (s) => { ui.showSplit(s); };
+ach.onReport = (id) => { if (net.status === 'online') net.sendAchievement(id); };
+ach.onUnlock = ({ id, title }) => {
+  if (!ui.isMuted()) audio.play('cp', 0.5);
+  ui.toast(`🏆 Ачивка: ${title}`, 2500);
+};
+
 session.onFinish = ({ time, best, record, splits, top, placement, medal }) => {
   ui.showFinish({ time, best, record, splits, top, placement, medal });
   if (net.status === 'online') net.finishRun(world.cpIndex);
@@ -152,6 +177,18 @@ session.onFinish = ({ time, best, record, splits, top, placement, medal }) => {
   // клик продолжает забег, R начинает заново
   if (document.exitPointerLock) document.exitPointerLock();
   if (!ui.isMuted()) audio.play('finish', 0.6);
+  ach._newNames = [];
+  ach.note('finish', {
+    route: session.world.route, time: time, medal, record, best,
+    prevBest: session.best[session.world.route],
+    deaths: session.deaths,
+    respawns: session.player.respawnCount - session.seenRespawns,
+    ghost: session.ghost,
+  });
+  ui.achLine(ach.count().got, ACH_IDS.length);
+  if (ach._newNames && ach._newNames.length) ui.showNewAchievements(ach._newNames);
+  ach._newNames = [];
+  // панель открывается пользователем через summary
 };
 // падение в лаву: короткое сообщение и звук, таймер забега не прерывается
 session.onDeath = ({ deaths, cp }) => {
@@ -167,6 +204,7 @@ session.onBeacon = ({ id, n, all }) => {
   else ui.toast(`Маяк ${n}/16`, 1600);
   if (ui.isMuted()) { /* звук выключен */ } else audio.play('beacon', 0.4);
   net.beacon(id);
+  ach.note('beacon', { n });
   if (all) {
     for (const g of [net.avatars, ghostAv.group]) {
       g.traverse((o) => { const m = o.material;
@@ -186,6 +224,7 @@ chal.onWin = (ch, streak) => {
   ui.chalLine(null);
   ui.toast("Вызов выполнен: " + ch.title + " · стрик " + streak, 2000);
   if (!ui.isMuted()) audio.play("cp", 0.5);
+  ach.note('challengeWin', { streak });
 };
 chal.onFail = () => {
   ui.chalLine(null);
@@ -388,6 +427,8 @@ function loop(now) {
   }
 
   // зиплайн-блох (S4.2: onZip — один раз на заход, не на каждый кадр)
+  let wasZip = false;
+  let zipSeen = false;
   const onZip = player.state === 'zip' && player.zip;
   if (onZip && !chal._zipSeen) { chal._zipSeen = true; chal.onZip(); }
   if (!onZip) chal._zipSeen = false;
@@ -395,8 +436,41 @@ function loop(now) {
     const p = player.zip.zip.a.clone().addScaledVector(player.zip.zip.dir, player.zip.t * player.zip.zip.len);
     pulley.position.copy(p);
     pulley.visible = true;
+    if (onZip && !zipSeen) { ach.note('zip'); zipSeen = true; }
   } else {
     pulley.visible = false;
+    if (wasZip && !onZip && player.state !== 'zip') ach.note('zipLand');
+    if (wasZip && !onZip) zipSeen = false;
+  }
+  wasZip = onZip;
+
+  // S6: бег по стене — накопление подъёма
+  const wasWall = player.state === 'wall';
+  if (wasWall) {
+    const dy = player.vel.y * dt;
+    if (dy > 0) ach.note('wallUp', { dy });
+  } else {
+    if (lastWall) ach.note('wallLand');
+  }
+  lastWall = wasWall;
+
+  // S6: скорость
+  const spd = player._horizLen();
+  if (spd >= 18 && player.state !== 'zip') ach.note('speed18', { speed: spd });
+
+  // S6: крыша города — касание самой высокой
+  const tall = world._tallBuildings.reduce((m, b) => (!m || b.top > m.top) ? b : m, null);
+  if (tall) {
+    const d = Math.hypot(player.pos.x - tall.x, player.pos.z - tall.z);
+    if (Math.abs(player.pos.y - tall.top) <= 1.5 && d <= 3) ach.note('roofTop', { touched: true });
+  }
+
+  // S6: комната — 3 секунды
+  if (net.status === 'online' && net.online >= 2) {
+    ach._room2Count = (ach._room2Count || 0) + dt;
+    if (ach._room2Count >= 3) { ach.note('room2', { sec: 3 }); ach._room2Count = 0; }
+  } else {
+    ach._room2Count = 0;
   }
 
 

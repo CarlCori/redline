@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { VERSION, MAX_PLAYERS, BROADCAST_HZ, MIN_RUN_MS, cleanName, roomKey, saneState, clampSpeed, CPS_NEED, sortRecords } from '../src/protocol.js';
+import { VERSION, MAX_PLAYERS, BROADCAST_HZ, MIN_RUN_MS, cleanName, roomKey, saneState, clampSpeed, CPS_NEED, sortRecords, ACH_IDS, isAchId } from '../src/protocol.js';
 
 const ROOM_TTL_MS = 120_000;
 const PING_TIMEOUT_MS = 45_000; // молчим дольше — соединение мёртвое, вычищаем
@@ -40,6 +40,11 @@ function openDb(path) {
     CREATE INDEX IF NOT EXISTS runs_room ON runs(route, seed, ms);
     CREATE INDEX IF NOT EXISTS runs_player ON runs(pid, created_at);
     CREATE INDEX IF NOT EXISTS beacons_player ON beacons(pid); -- S4.1: маяки-коллекции
+    CREATE TABLE IF NOT EXISTS achievements (
+      player TEXT NOT NULL, pid TEXT NOT NULL, ach_id TEXT NOT NULL, ts INTEGER NOT NULL,
+      PRIMARY KEY(pid, ach_id)
+    );
+    CREATE INDEX IF NOT EXISTS achievements_pid ON achievements(pid); -- S6: ачивки
   `);
   return db;
 }
@@ -58,6 +63,8 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
   const histRuns = db.prepare('SELECT route, seed, ms, cps, created_at FROM runs WHERE pid = ? ORDER BY created_at DESC LIMIT ?');
   const insBeacon = db.prepare('INSERT OR IGNORE INTO beacons (player, pid, beacon_id, at) VALUES (?,?,?,?)'); // S4.1
   const listBeacons = db.prepare('SELECT beacon_id FROM beacons WHERE pid = ? ORDER BY beacon_id');
+  const insAch = db.prepare('INSERT OR IGNORE INTO achievements (player, pid, ach_id, ts) VALUES (?,?,?,?)');
+  const listAch = db.prepare('SELECT ach_id FROM achievements WHERE pid = ? ORDER BY ach_id');
 
   const rooms = new Map();
   let seq = 1;
@@ -98,6 +105,11 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
       const pid = String(u.searchParams.get('pid') || '').slice(0, 64);
       if (!pid) return send(400, { error: 'нужен pid' });
       return send(200, { pid, list: listBeacons.all(pid).map((r) => r.beacon_id) });
+    }
+    if (u.pathname === '/redline/api/achievements') { // S6: ачивки игрока
+      const pid = String(u.searchParams.get('pid') || '').slice(0, 64);
+      if (!pid) return send(400, { error: 'нужен pid' });
+      return send(200, { pid, list: listAch.all(pid).map((r) => ({ id: r.ach_id, ts: Date.now() })) });
     }
     return send(404, { error: 'нет такого endpoint' });
   };
@@ -157,6 +169,7 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
         broadcast(r, { t: 'join', id, name, state: me.state });
         sendRecords(r);
         ws.send(JSON.stringify({ t: 'beacons', list: listBeacons.all(id).map((x) => x.beacon_id) })); // S4.1: прогресс маяков
+        ws.send(JSON.stringify({ t: 'achievements', list: listAch.all(id).map((x) => x.ach_id) })); // S6: прогресс ачивок
         return;
       }
       if (!me || !r) return;
@@ -191,6 +204,12 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
         const bid = String(m.id || '');
         if (!/^b([1-9]|1[0-6])$/.test(bid)) return;
         insBeacon.run(me.name, me.id, bid, Date.now());
+        return;
+      }
+      if (m.t === 'ach') { // S6: ачивка, идемпотентно по (pid, ach_id)
+        const aid = String(m.id || '');
+        if (!isAchId(aid)) return;
+        insAch.run(me.name, me.id, aid, Date.now());
         return;
       }
       if (m.t === 'history') {

@@ -79,6 +79,9 @@ export class Net {
   // S4.1: сервер узнаёт о подобранном маяке
   beacon(id) { this.send({ t: 'beacon', id }); }
 
+  // S6: сервер узнаёт о полученной ачивке
+  sendAchievement(id) { this.send({ t: 'ach', id }); }
+
   // S4.1: 16/16 маяков — позолоченный аватар (перекрашиваем существующих)
   goldify() {
     this.gold = true;
@@ -191,7 +194,8 @@ export class Net {
     else if (m.t === 'finished') { this.lastFinish = m; this.requestHistory(); } // история забегов обновляется
     else if (m.t === 'history') { this.history = m.list || []; }
     else if (m.t === 'beacons') { this.beacons = m.list || []; this.onBeacons && this.onBeacons(this.beacons); } // S4.1: прогресс маяков с сервера
-    else if (m.t === 'records') { this.records = sortRecords(m.list || []); }
+    else if (m.t === 'achievements') { this.achievements = m.list || []; this.onAchievements && this.onAchievements(this.achievements); } // S6: прогресс ачивок с сервера
+    else if (m.t === 'records') { this.records = sortRecords(m.list || []); this.onRecords && this.onRecords(this.records); }
     else if (m.t === 'pong') { this.rt = Math.max(0, Date.now() - (m.c || Date.now())); }
     else if (m.t === 'full') {
       // комната полна: пробуем снова через 5 с — вдруг кто-то выйдет
