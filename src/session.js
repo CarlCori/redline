@@ -5,13 +5,40 @@ import { Ghost, ghostFor, GHOST_HZ, GHOST_MAX } from './ghost.js';
 
 export const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 export const TOP_N = 5;
-// медали: если своего рекорда ещё нет — стартовые пороги, иначе от личного лучшего времени
+// медали: абсолютные пороги по маршруту (S9)
 export const MEDALS = {
   course: { gold: 26, silver: 34, bronze: 48 },
   roofs: { gold: 150, silver: 210, bronze: 330 },
-  obby2: { bronze: 420 },   // марафон на 60 чекпоинтов — 7 минут
+  obby: { gold: 70, silver: 95, bronze: 130 },
+  obby2: { gold: 330, silver: 420, bronze: 540 },
 };
 export const MEDAL_NAMES = { gold: '🥇 Золото', silver: '🥈 Серебро', bronze: '🥉 Бронза' };
+// цель по времени: ближайший «не взятый» порог (S9)
+export function targetMedal(route, t) {
+  const m = MEDALS[route];
+  if (!m) return null;
+  if (t <= m.gold) return { medal: 'gold', ms: m.gold };
+  if (t <= m.silver) return { medal: 'silver', ms: m.silver };
+  if (t <= m.bronze) return { medal: 'bronze', ms: m.bronze };
+  return null;
+}
+
+// текст цели: «до 🥈 серебра: X с» / «🥇 Золото — быстрее некуда» (S9)
+export function goalText(route, t) {
+  const m = MEDALS[route];
+  if (!m) return null;
+  if (t <= m.gold) return '🥇 Золото — быстрее некуда';
+  const next = t <= m.silver ? { medal: 'silver', ms: m.silver } : { medal: 'bronze', ms: m.bronze };
+  const name = MEDAL_NAMES[next.medal];
+  const d = next.ms - t;
+  return `до ${name}: ${d.toFixed(1)} с`;
+}
+
+// цель по времени: ближайший «не взятый» порог (S9)
+export function targetText(route, t) {
+  return goalText(route, t);
+}
+
 // S4.1: маяки — 16 штук, id b1..b16
 export const BEACON_TOTAL = 16;
 const BEACON_ID = (id) => typeof id === 'string' && /^b([1-9]|1[0-6])$/.test(id);
@@ -198,14 +225,13 @@ export class Session {
     return null;
   }
 
-  // медаль по времени: от личного рекорда, иначе от стартовых порогов
+  // медаль по времени: абсолютные пороги по маршруту (S9)
   medal(time) {
-    const b = this.best[this.world.route];
-    const base = typeof b === 'number' && b > 0 ? b : (MEDALS[this.world.route] || {}).bronze;
-    if (!base) return null;
-    if (time <= base * 1.02) return 'gold';
-    if (time <= base * 1.25) return 'silver';
-    if (time <= base * 1.6) return 'bronze';
+    const m = MEDALS[this.world.route];
+    if (!m) return null;
+    if (time <= m.gold) return 'gold';
+    if (time <= m.silver) return 'silver';
+    if (time <= m.bronze) return 'bronze';
     return null;
   }
 

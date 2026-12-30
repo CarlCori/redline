@@ -1,4 +1,4 @@
-import { fmt, MEDAL_NAMES } from './session.js';
+import { fmt, MEDAL_NAMES, goalText } from './session.js';
 import { dayBlockLines } from './day.js';
 import { saveOpts, OPTS_DEFAULT } from './opts.js';
 import { mapSeed } from './world.js';
@@ -42,8 +42,9 @@ export function finishTitle(record) {
 export function finishText(f, online = []) {
   const place = f.placement > 0 ? `Место в таблице: ${f.placement}` : '';
   const med = MEDAL_NAMES[f.medal] || 'Медали нет — быстрее лучшего';
+  const goal = goalText(f.route, f.time);
   const table = f.top.map((e, i) => `  ${i + 1}. ${fmt(e.t)} · seed ${e.seed}`).join('\n');
-  let txt = `Время: ${fmt(f.time)}\nЛучшее: ${fmt(f.best)}\n${med}${place ? `\n${place}` : ''}\n` +
+  let txt = `Время: ${fmt(f.time)}\nЛучшее: ${fmt(f.best)}\n${med}${place ? `\n${place}` : ''}${goal ? `\n${goal}` : ''}\n` +
     f.splits.map((s, i) => `  ${i + 1}. ${fmt(s)}`).join('\n') +
     (table ? `\nТоп-${f.top.length} по маршруту:\n${table}` : '');
   if (online.length) {
@@ -83,6 +84,7 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
   const finishTitleEl = el('finishTitle');
   const finishBody = el('finishBody');
   const splitEl = el('split');
+  const targetEl = el('target');
   const nickInput = el('nickInput');
   const roomInfo = el('roomInfo');
   const copyLink = el('copyLink');
@@ -335,11 +337,29 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
   }
 
   // кадр: таймер, состояние, скорость, энергия, подсказка про зиплайн
+  // цель по времени (S9): ближайший «не взятый» порог, не чаще 4–5 раз в секунду
+  let targetT = 0;
   function updateHud({ dt, paused }) {
     timerEl.textContent = fmt(session.runT);
     timerEl.classList.toggle('hidden', session.finished || (!session.runOn && session.runT === 0));
     if (session.splitT <= 0) splitEl.classList.add('hidden');
     if (toastT > 0) { toastT -= dt; if (toastT <= 0) toastEl.classList.add('hidden'); }
+
+    // цель по времени: под таймером, не чаще 4 раз в секунду
+    // цель по времени: под таймером, не чаще 4 раз в секунду
+    if (session.runOn && !paused && Date.now() - targetT > 200) {
+      targetT = Date.now();
+      const goal = goalText(session.world.route, session.runT);
+      if (goal) {
+        targetEl.textContent = goal;
+        targetEl.classList.remove('hidden');
+        targetEl.style.color = '';
+      } else {
+        targetEl.classList.add('hidden');
+      }
+    } else if (!session.runOn || paused) {
+      targetEl.classList.add('hidden');
+    }
 
     stateEl.textContent = stateText({ finished: session.finished, paused, player });
     const spd = Math.max(player.vel.length(), player.state === 'wall' && player.wall ? player.wall.s : 0);

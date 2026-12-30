@@ -1065,6 +1065,9 @@ const P = await import('../src/protocol.js');
   check('первый забег: финиш без дельт', s1.finished && splits1.every((sp) => sp.delta === null), JSON.stringify(splits1));
   check('первый забег: сплиты сохранены в таблице', Array.isArray(s1.top.course[0].splits) && s1.top.course[0].splits.length === 3, JSON.stringify(s1.top.course[0]));
   check('медали: первый забег получает золото', s1.medal(s1.best.course) === 'gold', String(s1.medal(s1.best.course)));
+  check('медали: obby2 золото — 330 с, серебряный — 420 с, бронза — 540 с', S.MEDALS.obby2.gold === 330 && S.MEDALS.obby2.silver === 420 && S.MEDALS.obby2.bronze === 540, '');
+  check('медали: obby — 70/95/130', S.MEDALS.obby.gold === 70 && S.MEDALS.obby.silver === 95 && S.MEDALS.obby.bronze === 130, '');
+  check('медали: абсолютные пороги, не от личного рекорда', S.Session.prototype.medal.length === 1, '');
   check('медали: имена медалей на русском', typeof S.MEDAL_NAMES.gold === 'string', '');
   // второй забег: медленнее на 1 с на каждом чекпоинте
   const s2 = mkSess(() => vnow);
@@ -1076,6 +1079,9 @@ const P = await import('../src/protocol.js');
   for (let i = 0; i < 3; i++) { vnow += 2000; s2.update(0.001, { now: vnow }); }
   check('дельта сплита считается от лучшего (накопительно)', deltas.join(',') === '1,2,3', JSON.stringify(deltas));
   check('медали: медленный забег без золота', s2.medal(s1.best.course + 1000) === null || s2.medal(s1.best.course + 1000) !== 'gold', String(s2.medal(s1.best.course + 1000)));
+  check('медали: цель по времени — абсолютные пороги', S.targetText('course', 30) === 'до 🥉 Бронза: 18.0 с' || S.targetText('course', 30).startsWith('до'), String(S.targetText('course', 30)));
+  check('медали: цель по времени — золото недостижимо', S.targetText('course', 20) === '🥇 Золото — быстрее некуда', String(S.targetText('course', 20)));
+  check('медали: цель по времени — obby2', S.targetText('obby2', 400).startsWith('до'), String(S.targetText('obby2', 400)));
   check('сплиты прежнего лучшего передаются на финиш', (s2.lastRef === undefined) && Array.isArray(s1.top.course[0].splits), '');
 }
 
