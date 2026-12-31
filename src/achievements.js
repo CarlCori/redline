@@ -11,6 +11,7 @@ export const ACH_IDS = [
   'duel_first', 'duel_win', 'duel_win5', 'duel_streak3',
   'night_run',
   'style_1000', 'style_combo5',
+  'tutorial_done',
 ];
 
 // название и описание (дружественный тон, без технических деталей)
@@ -48,6 +49,7 @@ export const ACH_META = {
   night_run: { title: 'Ночной бегун', desc: 'Финиш любого забега в ночном режиме' },
   style_1000: { title: 'Стиль 1000', desc: 'Набрать 1000 очков стиля за забег' },
   style_combo5: { title: 'Комбо x5', desc: 'Комбо стиля до множителя x5' },
+  tutorial_done: { title: 'Первые шаги', desc: 'Пройти туториал' },
 };
 
 const KEY = 'redline.ach';
@@ -233,6 +235,10 @@ export class Achievements {
         const f = payload || {};
         if (f.score >= 1000) this.unlock('style_1000');
         if (f.combo >= 5) this.unlock('style_combo5');
+        return;
+      }
+      case 'tutorial': {
+        if (payload && payload.done) this.unlock('tutorial_done');
         return;
       }
       case 'dayTop': {

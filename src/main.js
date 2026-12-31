@@ -19,6 +19,8 @@ import { createUI } from './ui.js';
 import { createSceneRig, applyTod } from './scene.js';
 import { createLimbs } from './limbs.js';
 import { Style } from './style.js';
+import { Tutorial } from './tutorial.js';
+import { aimAt, lerpYaw } from './aim.js';
 
 // ---------------- рендер ----------------
 
@@ -80,6 +82,28 @@ const nav = createNav({
 
 const ach = new Achievements();
 const style = new Style();
+const tutorial = new Tutorial({
+  getItem: (k) => {
+    if (k === 'redline.tutorial') {
+      const raw = localStorage.getItem(k);
+      const tutorialParam = params.get('tutorial');
+      if (tutorialParam === '0') return 'skip';
+      if (tutorialParam === '1') return null;
+      return raw;
+    }
+    return null;
+  },
+  setItem: (k, v) => {
+    if (k === 'redline.tutorial') {
+      const tutorialParam = params.get('tutorial');
+      if (tutorialParam === '0') return;
+      localStorage.setItem(k, v);
+      return;
+    }
+    return null;
+  },
+});
+let tutElBound = false;
 const session = new Session({
   world, player,
   best: readJSON('redline.best'), top: readJSON('redline.top'),
@@ -517,8 +541,34 @@ function loop(now) {
   ui.updateDay({ seed: session.seed(), msToNext, myBest: meMs, leader, meId, meMs, isDayRoom });
   ui.updateStyleBest(style);
   style.tick(performance.now());
-  ui.updateHud({ dt, paused, style });
+  ui.updateHud({ dt, paused, style, tutorial });
   nav.updateNav();
+
+  // S12: туториал — свободная игра, шаг по событию
+  if (!session.runOn && !session.finished && !paused) {
+    if (player._jumped) { player._jumped = false; const r = tutorial.note('jump'); if (r) ui.showTutorial(r.step, r.text); }
+    if (player._slid) { player._slid = false; const r = tutorial.note('slide'); if (r) ui.showTutorial(r.step, r.text); }
+    if (player._walled) { player._walled = false; const r = tutorial.note('wall'); if (r) ui.showTutorial(r.step, r.text); }
+    if (player._zipped) { player._zipped = false; const r = tutorial.note('zip'); if (r) ui.showTutorial(r.step, r.text); }
+    if (tutorial.done) { ui.hideTutorial(); tutorial.finish(); ach.note('tutorial', { done: true }); }
+  }
+  // кнопка «Пропустить» на #tut — пропускаем весь туториал
+  if (!tutElBound) {
+    tutElBound = true;
+    const t = document.getElementById('tut');
+    if (t) t.addEventListener('click', (e) => {
+      if (e.target.classList.contains('skip')) { tutorial['skip'](); ui.hideTutorial(); }
+    });
+  }
+  if (input.consume('KeyF')) {
+    const cp = world.checkpoints[world.cpIndex];
+    if (cp) {
+      const a = aimAt(player.pos, { x: cp.x, y: cp.y + 1.2, z: cp.z });
+      const d = lerpYaw(player.yaw, a.yaw, 0.35);
+      player.yaw = d;
+      player.pitch = Math.max(-1.55, Math.min(1.55, a.pitch));
+    }
+  }
 
   // ветер по высоте и скорости; скрип зиплайна
   const alt = Math.min(1, player.pos.y / 120) * 0.7 + Math.min(1, player._horizLen() / 18) * 0.3;

@@ -1,7 +1,7 @@
 // Простая система ввода: клавиши (удержание + нажатие-кадр) и мышь с pointer lock.
 const GAME_KEYS = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight',
-  'KeyE', 'KeyC', 'KeyR', 'KeyV', 'KeyT', 'Digit1', 'Digit2', 'KeyG', 'KeyJ', 'KeyK',
+  'KeyE', 'KeyC', 'KeyR', 'KeyV', 'KeyT', 'Digit1', 'Digit2', 'KeyG', 'KeyJ', 'KeyK', 'KeyF',
 ]);
 
 export class Input {

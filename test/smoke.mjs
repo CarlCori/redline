@@ -1813,7 +1813,7 @@ check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.
 
   // S6: ачивки — реестр, unlock, merge, note
   const { ACH_IDS, ACH_META, Achievements } = await import('../src/achievements.js');
-  check('S6: 33 ачивок в реестре', ACH_IDS.length === 33, `${ACH_IDS.length}`);
+  check('S6: 33 ачивок в реестре', ACH_IDS.length === 34, `${ACH_IDS.length}`);
   const ach = new Achievements();
   const unlocked = ach.unlock('zip_first');
   check('S6: unlock возвращает true', unlocked === true, `${unlocked}`);
@@ -1822,7 +1822,7 @@ check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.
   check('S6: finish-note unlock', ach.count().got >= 3, `${ach.count().got}`);
   ach.merge(['beacon_5', 'speed18']);
   check('S6: merge серверного списка', ach.count().got >= 7, `${ach.count().got}`);
-  check('S6: count/all', ach.count().got === ach.all().filter(a => a.got).length && ach.all().length === 33, `${ach.count().got}`);
+  check('S6: count/all', ach.count().got === ach.all().filter(a => a.got).length && ach.all().length === 34, `${ach.count().got}`);
 
   // S7: дуэли — реестр, note, валидация точки
   check('S7: 4 дуэльных ачивки в реестре', ACH_IDS.includes('duel_first') && ACH_IDS.includes('duel_win') && ACH_IDS.includes('duel_win5') && ACH_IDS.includes('duel_streak3'), 'ok');
@@ -1847,6 +1847,47 @@ check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.
   check('S8: без забегов — «пробеги»', D.dayBlockLines({ seed: 120815, msToNext: 5 * 3600e3, myBest: null, leader: { name: 'Иван', ms: 81800 }, meId: 'p1', meMs: null }).join(' ') === 'Забег дня: город 120815 · до смены 5 ч 0 м Твой лучший сегодня: — · лидер: Иван 1:21.8 · пробеги, чтобы встать в таблицу', 'ok');
   check('S8: блок — сид дня 6 цифр', D.dayBlockLines({ seed: 120815, msToNext: 5 * 3600e3, myBest: null, leader: { name: 'Иван', ms: 81800 }, meId: 'p1', meMs: null }).join(' ').startsWith('Забег дня: город 120815'), 'ok');
   check('S8: сид дня — 6 цифр', P.daySeed(t0) >= 100000 && P.daySeed(t0) <= 999999, String(P.daySeed(t0)));
+
+  // S12: туториал и F — чистая машина состояний и aimAt
+  const T = await import('../src/tutorial.js');
+  const A = await import('../src/aim.js');
+  const tut = new T.Tutorial();
+  check('S12: туториал — шаг 1 активен после старта', tut.active === true && tut.step === 1, `step=${tut.step}`);
+  const j = tut.note('jump');
+  check('S12: jump двигает шаг 1 -> 2', j && j.step === 1 && tut.step === 2, `${j && j.step}`);
+  check('S12: прыжок на шаге 2 игнорируется', tut.note('jump') === null, 'ok');
+  const sl = tut.note('slide');
+  check('S12: slide двигает шаг 2 -> 3', sl && sl.step === 2 && tut.step === 3, `${sl && sl.step}`);
+  check('S12: wall двигает шаг 3 -> 4', tut.note('wall') && tut.step === 4, 'ok');
+  const z = tut.note('zip');
+  check('S12: zip двигает шаг 4 -> done', z && z.step === 4 && tut.step === 5 && tut.done === true, 'ok');
+  check('S12: после done туториал не активен', tut.active === false && tut.done === true, 'ok');
+  const t2 = new T.Tutorial({ getItem: () => 'done' });
+  check('S12: redline.tutorial=done — туториал не активен', t2.active === false && t2.done === true, 'ok');
+  const t3 = new T.Tutorial({ getItem: () => 'skip' });
+  check('S12: redline.tutorial=skip — туториал не активен', t3.active === false && t3.done === true, 'ok');
+  const t4 = new T.Tutorial({ getItem: () => null });
+  t4['skip']();
+  check('S12: skip → шаг 5', t4.step === 5, 'ok');
+  check('S12: 4 шага — тексты содержат клавиши', T.STEPS && T.STEPS.every(s => /[A-Za-z]/.test(s.text)), 'ok');
+  const pos = { x: 0, y: 0, z: 0 };
+  const target = { x: 10, y: 0, z: 0 };
+  const a1 = A.aimAt(pos, target);
+  check('S12: aimAt +x — yaw ~ -90°', Math.abs(a1.yaw - (-Math.PI / 2)) < 0.01, `${a1.yaw.toFixed(3)}`);
+  const target2 = { x: 0, y: 0, z: 10 };
+  const a2 = A.aimAt(pos, target2);
+  check('S12: aimAt +z — yaw ~ 180°', Math.abs(Math.abs(a2.yaw) - Math.PI) < 0.01, `${a2.yaw.toFixed(3)}`);
+  const target3 = { x: 0, y: 5, z: 0 };
+  const a3 = A.aimAt(pos, target3);
+  check('S12: aimAt +y — pitch ~ +90°', Math.abs(a3.pitch - Math.PI / 2) < 0.01, `${a3.pitch.toFixed(3)}`);
+  const d = A.shortestDelta(0, Math.PI * 1.5);
+  check('S12: кратчайшая дуга через 0', Math.abs(d - (-Math.PI / 2)) < 0.01, `${d.toFixed(3)}`);
+  const yaw = A.lerpYaw(0, Math.PI * 1.5, 0.5);
+  check('S12: lerpYaw по кратчайшей дуге', Math.abs(yaw - (-Math.PI / 4)) < 0.01, `${yaw.toFixed(3)}`);
+  check('S12: F — aimAt держит pitch в диапазоне', Math.abs(A.aimAt(pos, { x: 0, y: 100, z: 0 }).pitch - Math.PI / 2) < 0.01, 'ok');
+  const t5 = new T.Tutorial({ getItem: () => null });
+  t5.finish();
+  check('S12: finish → redline.tutorial=done', t5.step === 5 && t5.done === true, 'ok');
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 

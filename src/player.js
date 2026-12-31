@@ -56,6 +56,7 @@ export class Player {
     this.rollT = 0;
     this.rollSpin = 0;
     this.sliding = false; this.slideT = 0;
+    this._jumped = false; this._slid = false; this._walled = false; this._zipped = false;
     this.wallCooldown = 0;
     this.climbCooldown = 0;
     this.respawnCount = 0;
@@ -87,6 +88,7 @@ export class Player {
     this.height = CFG.height;
     this.rollT = 0; this.rollSpin = 0;
     this.sliding = false; this.slideT = 0;
+    this._jumped = false; this._slid = false; this._walled = false; this._zipped = false;
     this.wall = null; this.hang = null; this.vault = null; this.climb = null;
     this._grabLock.clear(); this.climbCooldown = 0; this.wallCooldown = 0;
     this.mantle = null; this.zip = null;
@@ -236,6 +238,7 @@ export class Player {
   }
 
   _jump() {
+    this._jumped = true;
     this._endSlide();
     this.vel.y = CFG.jump;
     this._sfx('jump', 0.7);
@@ -289,6 +292,7 @@ export class Player {
   }
 
   _startSlide() {
+    this._slid = true;
     this.sliding = true;
     this._sfx('slide', 0.8);
     // рывок вперёд: подкат должен быть быстрее бега, иначе он бессмысленен
@@ -408,6 +412,7 @@ export class Player {
   // ---------------- заbeg по стене ----------------
 
   _enterWall() {
+    this._walled = true;
     this._sfx('wall', 0.7);
     this._endSlide();
     const { nx, nz, c } = this.wallContact;
@@ -717,6 +722,7 @@ export class Player {
   // ---------------- зиплайн ----------------
 
   _tryZip() {
+    this._zipped = true;
     const hand = this.pos.clone();
     hand.y += 1.6;
     const best = this.world.nearestZip(hand);

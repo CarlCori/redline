@@ -20,6 +20,8 @@
     #overlay .sub { color: #9fb2c8; }
     #overlay .keys { font-size: 13px; color: #c3d0dd; line-height: 1.7; columns: 2; column-gap: 40px; max-width: 640px; }
     #overlay .keys b { color: #ffd27f; }
+    #overlay .routes { margin: 4px 0 8px; font-size: 13px; color: #e7eef6; max-width: 660px; }
+    #overlay .routes b { color: #ffd27f; }
     #overlay .goal { margin: 6px 0 10px; font-size: 14px; color: #e7eef6; max-width: 660px; }
     #overlay .goal b { color: #ffd27f; }
     #overlay .keysBox { max-width: 660px; text-align: left; margin: 6px 0; }
@@ -54,6 +56,13 @@
       font-size: 16px; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,0.8);
       background: rgba(10,14,20,0.55); padding: 6px 14px; border-radius: 6px;
     }
+    #tut {
+      position: absolute; left: 50%; bottom: 30%; transform: translateX(-50%);
+      font-size: 15px; color: #8affc1; text-shadow: 0 1px 4px rgba(0,0,0,0.8);
+      background: rgba(10,14,20,0.55); padding: 6px 14px; border-radius: 6px;
+      display: none;
+    }
+    #tut .skip { color: #ffd27f; cursor: pointer; font-size: 12px; }
     #cpHint {
       position: absolute; left: 50%; top: 124px; transform: translateX(-50%); text-align: center;
       font-size: 15px; color: #cfe6ff; text-shadow: 0 1px 4px rgba(0,0,0,0.85);
@@ -158,10 +167,12 @@
         <button data-act="roofs">2 — Крыши</button>
         <button data-act="obby">3 — Обби</button>
       </div>
+      <div class="finHint">Другой маршрут: <b>1</b> курс · <b>2</b> крыши · <b>3</b> обби</div>
       <div class="finHint">Свободно: нажми R и бегай — таймер стартует только на старте маршрута</div></div>
     <div id="mute" class="hidden">ЗВУК ВЫКЛ (M)</div>
     <div id="nav" class="hidden"><div id="arrow"><svg width="16" height="30" viewBox="0 0 16 30" aria-hidden="true"><path d="M8 0 L16 30 L8 22 L0 30 Z" fill="#ffc53d"/></svg></div><div id="navText"></div></div>
     <div id="hint" class="hidden"></div>
+    <div id="tut" class="hidden"></div>
     <div id="cpHint" class="hidden"></div>
     <canvas id="minimap" width="168" height="168"></canvas>
     <div id="beacon">Маяки 0/16</div>
@@ -183,6 +194,7 @@
     <h1>REDLINE</h1>
     <div class="sub">Паркур по городу 2×2 км — стены, уступы, зиплайны, небоскрёбы</div>
     <div class="goal">Цель: пройти чекпоинты маршрута быстрее лучшего времени — <b>1</b> курс, <b>2</b> крыши, <b>3</b> обби, а <b>E</b> у арки ведёт в мир-обби на 60 чекпоинтов</div>
+    <div class="routes">Маршруты: <b>1</b> курс · <b>2</b> крыши · <b>3</b> обби · <b>E</b> у арки — мир-обби</div>
     <details id="keysBox" class="keysBox">
     <summary>Управление</summary>
     <div class="keys">
@@ -200,6 +212,7 @@
       <div><b>Скатные крыши</b> — у одноэтажек можно перейти прямо на соседнюю</div>
       <div><b>E</b> — схватить / отпустить зиплайн (тросы между крышами, <b>M</b> — звук вкл/выкл)</div>
       <div><b>R</b> — респавн на курс · <b>1</b>/<b>2</b> — маршрут: курс / крыши</div>
+      <div><b>F</b> — к чекпоинту (взгляд на следующий)</div>
       <div><b>T</b> — случайная точка города (побегать по крышам)</div>
     </div>
     </details>

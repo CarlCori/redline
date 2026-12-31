@@ -99,6 +99,9 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
   const fpsEl = el('fps');
   const styleEl = el('style');
   const styleBestEl = el('styleBest');
+  const tutEl = el('tut');
+  let tutT = 0;
+  let tutT0 = 0;
 
   let muted = false;
   let duelStats = { wins: 0, losses: 0 };
@@ -355,10 +358,28 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     overlay.classList.toggle('hidden', input.locked);
   }
 
+  // S12: туториал — строка «Шаг N/4 · ...» + кнопка «Пропустить»
+  function showTutorial(step, text) {
+    if (!tutEl) return;
+    tutEl.innerHTML = `Шаг ${step}/4 · ${text} <span class="skip">Пропустить</span>`;
+    tutEl.classList.remove('hidden');
+  }
+  function hideTutorial() {
+    if (tutEl) tutEl.classList.add('hidden');
+  }
+  function updateTutorial({ tutorial, paused, runOn, finished }) {
+    if (!tutEl) return;
+    if (!tutorial || !tutorial.active || paused || runOn || finished) {
+      tutEl.classList.add('hidden');
+      return;
+    }
+    tutEl.classList.remove('hidden');
+  }
+
   // кадр: таймер, состояние, скорость, энергия, подсказка про зиплайн
   // цель по времени (S9): ближайший «не взятый» порог, не чаще 4–5 раз в секунду
   let targetT = 0;
-  function updateHud({ dt, paused, style }) {
+  function updateHud({ dt, paused, style, tutorial }) {
     timerEl.textContent = fmt(session.runT);
     timerEl.classList.toggle('hidden', session.finished || (!session.runOn && session.runT === 0));
     if (session.splitT <= 0) splitEl.classList.add('hidden');
@@ -390,6 +411,9 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
       styleEl.textContent = `Стиль: ${style.score} · ×${style.mult}`;
       styleEl.classList.remove('hidden');
     } else if (styleEl) styleEl.classList.add('hidden');
+
+    // S12: туториал — только в свободном режиме
+    updateTutorial({ tutorial: tutorial, paused, runOn: session.runOn, finished: session.finished });
 
     // подсказка про зиплайн держится 3 с после подхода
     let hint = '';
@@ -470,5 +494,6 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     showDuelInvite, hideDuelInvite, showDuelHud, updateDuelHud, hideDuelHud, updateDuelStats, setDuelStats,
     get lastFinish() { return lastFinish; },
     updateStyleBest,
+    showTutorial, hideTutorial, updateTutorial,
   };
 }
