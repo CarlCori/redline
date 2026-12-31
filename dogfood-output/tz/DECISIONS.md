@@ -1,0 +1,18 @@
+# DECISIONS — журнал решений REDLINE (append-only, одна строка на решение)
+
+Формат: `- **дата** · что решили · почему · где`. Ничего не удалять; устаревшее помечать `(устарело: …)`.
+
+- **29.12** · Порог компакции freehand 60 000 → 90 000 токенов (reserve 16 384, keep_recent 12 000, окно 131 072) · меньше сводок · `~/.freehand/config.json`
+- **29.12** · `reasoning_effort` freehand low → medium · дефолт авторов Neutrino-2, замер +0,5 с · `~/.freehand/config.json`
+- **29.12** · S6 (ae64926) — ачивки: реестр id в `protocol.js` (`isAchId`), метаданные в `achievements.js`; списки обязаны совпадать (26 → потом 30 с S7) · общая валидация сеть/UI · `src/protocol.js`, `src/achievements.js`
+- **30.12** · S7 (025fc66) — дуэли 1×1: id `duel_first/duel_win/duel_win5/duel_streak3`, таблицы `duels` и `duel_stats` в relay; комната — `roomKey(route, seed)`
+- **30.12** · S8 (0ce375e) — «забег дня»: `daySeed` по UTC+3 (смена в 00:00 МСК), призрак лидера в таблице `ghosts`; размер траектории ограничен `maxPayload` 4096 — проверять длину
+- **30.12** · S9 (545cc64) — медали: абсолютные пороги времени (`MEDALS`, `MEDAL_NAMES` в `session.js`), а не место в таблице
+- **30.12** · pre_bash-хук freehand: к `loop_guard` (3 подряд / 8 за 10 мин) добавлен `test_guard` — запрет `test.skip/todo/only`, удаления и затирания тест-файлов, подмены `npm test` на заглушку · тесты нельзя «озеленять» ослаблением · `~/.freehand/hooks/loop_guard.py`
+- **30.12** · fermion `_stuck.py`: user-сообщения, начинающиеся с `[harness]`, не сдвигают границу хода — иначе детектор залипаний слеп (freehand шлёт такое перед каждым шагом) · 219 повторов → Trip · `~/fermion-patches.py`
+- **30.12** · freehand `tool_output_max_chars` 40 000 → 10 000 · длинные `cat`/`sed` больше не съедают контекст · `~/.freehand/config.json`
+- **30.12** · freehand `compaction.threshold_tokens` 90 000 → 100 000 (100k + 12 288 + 16 384 < 131 072) · компакций на ~10 % меньше · `~/.freehand/config.json`
+- **30.12** · Промпт сводки: ≤ ~1100 слов / 4000 симв., списки, точные идентификаторы, ≤ 5 Next Steps · была вода на 3,5–5k токенов · `freehand/runtime/compaction.py` (патч в `~/freehand-patches.py`)
+- **30.12** · Память модели — файлами: `PROGRESS-Sx.md` (переписывать), `DECISIONS.md` (этот файл, append-only), `CARD.md` (карта/инварианты), `mem '<запрос>'` (поиск по tz/заметкам/сводкам прошлых сессий); после компакции первым делом читать PROGRESS. Новый спринт = НОВАЯ сессия (`HANDOFF.md`) · вектора не нужны, grep/FTS точнее для кода
+- **30.12** · OpenCode v2.7.0 поставлен отдельно (`opencode2` → `~/.opencode/bin/opencode`), в его конфиге провайдер `neutrino/neutrino-2`; старый `opencode` 1.18.35 и Orca не тронуты · для сравнения харнессов
+- **30.12** · Rattle (Anthropic) не используем (x86-64 Linux, ~32 ГБ RAM, pre-alpha, язык модели не известен); из open-rattle взята только идея анти-чита → `test_guard`
