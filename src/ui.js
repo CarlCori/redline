@@ -1,6 +1,7 @@
 import { fmt, MEDAL_NAMES, goalText } from './session.js';
 import { dayBlockLines } from './day.js';
 import { saveOpts, OPTS_DEFAULT } from './opts.js';
+import { applyTod } from './scene.js';
 import { mapSeed } from './world.js';
 
 // DOM-слой игры: HUD, карточка финиша, оверлей, настройки.
@@ -93,6 +94,7 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
   const optFov = el('optFov');
   const optVol = el('optVol');
   const optShadows = el('optShadows');
+  const optTod = el('optTod');
   const optReset = el('optReset');
   const fpsEl = el('fps');
 
@@ -249,6 +251,7 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
   // ---- настройки: слайдеры пишут в opts и сохраняются ----
   function applyOpts() {
     saveOpts(opts);
+    applyTod(rig, world, opts.tod);
     renderer.shadowMap.enabled = opts.shadows !== false;
     sun.castShadow = opts.shadows !== false;
     world.group.traverse((o) => { if (o.isMesh) o.material.needsUpdate = true; });
@@ -270,15 +273,18 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     bindOpt(optFov, 'fov', parseFloat);
     bindOpt(optVol, 'vol', parseFloat);
     bindOpt(optShadows, 'shadows', Boolean);
+    bindOpt(optTod, 'tod', (v) => v === 'night' ? 'night' : 'day');
     if (optReset) optReset.addEventListener('click', () => {
       Object.assign(opts, OPTS_DEFAULT);
       if (optSens) optSens.value = String(opts.sens);
       if (optFov) optFov.value = String(opts.fov);
       if (optVol) optVol.value = String(opts.vol);
       if (optShadows) optShadows.checked = opts.shadows;
+      if (optTod) optTod.checked = opts.tod === 'night';
       applyOpts();
     });
     if (optVol && audio.setVolume) audio.setVolume(opts.vol);
+    if (optTod) optTod.checked = opts.tod === 'night';
   }
 
   function setMuted(v) {

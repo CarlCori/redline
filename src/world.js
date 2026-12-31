@@ -336,13 +336,16 @@ export class World {
   // ---------------- здания ----------------
 
   _facadeMaterials() {
+    this.facadeMats = [];
     const variants = [
       ['#8a94a0', '#5d6771'], ['#6d7b8c', '#46525f'],
       ['#9a8f7f', '#6b6254'], ['#75808a', '#4c565f'],
     ];
     this._roofMat = new THREE.MeshLambertMaterial({ color: 0x3f4348 });
-    return variants.map(([base, trim]) =>
+    const mats = variants.map(([base, trim]) =>
       new THREE.MeshLambertMaterial({ map: facadeTexture(base, trim) }));
+    this.facadeMats = mats;
+    return mats;
   }
 
   // вырезать группы граней из бокса (BoxGeometry: 6 групп по 6 индексов)

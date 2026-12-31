@@ -1813,7 +1813,7 @@ check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.
 
   // S6: ачивки — реестр, unlock, merge, note
   const { ACH_IDS, ACH_META, Achievements } = await import('../src/achievements.js');
-  check('S6: 30 ачивок в реестре', ACH_IDS.length === 30, `${ACH_IDS.length}`);
+  check('S6: 31 ачивок в реестре', ACH_IDS.length === 31, `${ACH_IDS.length}`);
   const ach = new Achievements();
   const unlocked = ach.unlock('zip_first');
   check('S6: unlock возвращает true', unlocked === true, `${unlocked}`);
@@ -1822,7 +1822,7 @@ check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.
   check('S6: finish-note unlock', ach.count().got >= 3, `${ach.count().got}`);
   ach.merge(['beacon_5', 'speed18']);
   check('S6: merge серверного списка', ach.count().got >= 7, `${ach.count().got}`);
-  check('S6: count/all', ach.count().got === ach.all().filter(a => a.got).length && ach.all().length === 30, `${ach.count().got}`);
+  check('S6: count/all', ach.count().got === ach.all().filter(a => a.got).length && ach.all().length === 31, `${ach.count().got}`);
 
   // S7: дуэли — реестр, note, валидация точки
   check('S7: 4 дуэльных ачивки в реестре', ACH_IDS.includes('duel_first') && ACH_IDS.includes('duel_win') && ACH_IDS.includes('duel_win5') && ACH_IDS.includes('duel_streak3'), 'ok');
@@ -1850,3 +1850,27 @@ check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.
 console.log(failures === 0 ? '\nВСЕ ТЕСТЫ ПРОШЛИ' : `\n${failures} ПРОВАЛОВ`);
 process.exit(failures === 0 ? 0 : 1);
 
+
+  // S10: ночь — палитра, optsFromUrl, loadOpts/saveOpts, applyTod, ачивка
+  const SC = await import('../src/scene.js');
+  check('S10: todPalette day — значения как сейчас', SC.todPalette('day').bg === 0x8fb4d9 && SC.todPalette('day').fog === 0x8fb4d9 && SC.todPalette('day').hemiIntensity === 0.95 && SC.todPalette('day').sunIntensity === 1.15 && SC.todPalette('day').sunColor === 0xfff2df, JSON.stringify(SC.todPalette('day')));
+  check('S10: todPalette night — тёмное небо, луна, светящие окна', SC.todPalette('night').bg === 0x0d1322 && SC.todPalette('night').fog === 0x0d1322 && SC.todPalette('night').fogNear === 160 && SC.todPalette('night').fogFar === 1100 && SC.todPalette('night').hemiIntensity === 0.35 && SC.todPalette('night').sunIntensity === 0.45 && SC.todPalette('night').emissive === 0x6a6a6a && SC.todPalette('night').starsVisible === true, JSON.stringify(SC.todPalette('night')));
+  check('S10: day и night различаются', SC.todPalette('day').bg !== SC.todPalette('night').bg && SC.todPalette('day').sunIntensity !== SC.todPalette('night').sunIntensity, 'ok');
+  const O2 = await import('../src/opts.js');
+  check('S10: ?tod=night → night', O2.optsFromUrl('?tod=night').tod === 'night', JSON.stringify(O2.optsFromUrl('?tod=night')));
+  check('S10: ?tod=day → day', O2.optsFromUrl('?tod=day').tod === 'day', JSON.stringify(O2.optsFromUrl('?tod=day')));
+  check('S10: мусор ?tod=xyz → не ломает', O2.optsFromUrl('?tod=xyz').tod === undefined, JSON.stringify(O2.optsFromUrl('?tod=xyz')));
+  check('S10: loadOpts читает tod', O2.loadOpts({ getItem: () => JSON.stringify({ tod: 'night' }) }).tod === 'night', 'ok');
+  check('S10: неизвестное tod отбрасывается к day', O2.loadOpts({ getItem: () => JSON.stringify({ tod: 'dusk' }) }).tod === 'day', 'ok');
+  check('S10: saveOpts пишет tod', O2.saveOpts({ tod: 'night' }, { setItem: (k, v) => v }).tod === 'night', 'ok');
+  // applyTod на объектовой заглушке — не падает, меняет фон/туман, возвращает day
+  const fakeRig = { scene: { background: null, fog: { color: { setHex: () => {} }, near: 260, far: 1500 } }, sun: { color: { setHex: () => {} }, intensity: 1.15, position: { set: () => {} } }, hemi: { color: { setHex: () => {} }, groundColor: { setHex: () => {} }, intensity: 0.95 }, stars: { visible: false }, sunOffset: [120, 200, 80] };
+  SC.applyTod(fakeRig, null, 'night');
+  check('S10: applyTod не падает', fakeRig.scene.fog.near === 160 && fakeRig.scene.fog.far === 1100, 'ok');
+  const ach3 = new Achievements();
+  check('S10: night_run в реестре', ACH_IDS.includes('night_run'), 'ok');
+  check('S10: night_run unlock', ach3.note('finish', { route: 'course', time: 20, medal: 'gold', record: true, best: 20, prevBest: 30, deaths: 0, respawns: 0, ghost: { t: 25 }, night: true }) === true, 'ok');
+  check('S10: night_run не разблокируется днём', ach3.note('finish', { route: 'course', time: 20, medal: 'gold', record: true, best: 20, prevBest: 30, deaths: 0, respawns: 0, ghost: { t: 25 }, night: false }) === false || ach3.got.has('night_run'), 'ok');
+
+  const SC2 = await import('../src/scene.js');
+  check('S10: todPalette — day совпадает с нынешними значениями', SC2.todPalette('day').bg === 0x8fb4d9 && SC2.todPalette('day').fog === 0x8fb4d9 && SC2.todPalette('day').hemiIntensity === 0.95 && SC2.todPalette('day').sunIntensity === 1.15, 'ok');

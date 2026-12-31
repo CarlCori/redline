@@ -9,6 +9,7 @@ export const ACH_IDS = [
   'roof_top', 'speed18', 'beacon_5', 'beacon_all', 'challenge_5',
   'streak_3', 'streak_7', 'room_2', 'history_10', 'day_top', 'marathon_day',
   'duel_first', 'duel_win', 'duel_win5', 'duel_streak3',
+  'night_run',
 ];
 
 // название и описание (дружественный тон, без технических деталей)
@@ -43,6 +44,7 @@ export const ACH_META = {
   duel_win: { title: 'Победа в дуэли', desc: 'Победить в дуэли' },
   duel_win5: { title: '5 побед в дуэлях', desc: 'Пять побед в дуэлях' },
   duel_streak3: { title: '3 победы подряд', desc: 'Три победы подряд в дуэлях' },
+  night_run: { title: 'Ночной бегун', desc: 'Финиш любого забега в ночном режиме' },
 };
 
 const KEY = 'redline.ach';
@@ -170,6 +172,7 @@ export class Achievements {
           if (f.ghost && f.ghost.t != null && f.time < f.ghost.t) this.unlock('ghost_beat');
           if (this._readCounters().runs >= 10) this.unlock('history_10');
           if (this._readCounters().runsDay && this._readCounters().runsDay.n >= 5) this.unlock('marathon_day');
+        if (f.night) this.unlock('night_run');
         }
         this.unlock('first_run');
         return;

@@ -9,6 +9,7 @@ export const OPTS_DEFAULT = {
   sound: true,
   vol: 0.55,
   limbs: true, // S5: руки/ноги от первого лица (вкл по умолчанию)
+  tod: 'day',  // S10: 'day' | 'night' — палитра дня/ночи
 };
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -27,6 +28,7 @@ export function loadOpts(store = typeof localStorage === 'undefined' ? null : lo
   if (typeof d.sound === 'boolean') o.sound = d.sound;
   if (typeof d.vol === 'number' && isFinite(d.vol)) o.vol = clamp(d.vol, 0, 1);
   if (typeof d.limbs === 'boolean') o.limbs = d.limbs;
+  if (typeof d.tod === 'string' && (d.tod === 'day' || d.tod === 'night')) o.tod = d.tod;
   return o;
 }
 
@@ -43,5 +45,6 @@ export function optsFromUrl(search = '') {
   if (q.has('fov')) o.fov = parseFloat(q.get('fov'));
   if (q.has('shadows')) o.shadows = q.get('shadows') !== '0' && q.get('shadows') !== 'false';
   if (q.has('limbs')) o.limbs = q.get('limbs') !== '0' && q.get('limbs') !== 'false';
+  if (q.has('tod')) { const v = q.get('tod'); if (v === 'night' || v === 'day') o.tod = v; }
   return o;
 }

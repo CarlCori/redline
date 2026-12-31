@@ -16,7 +16,7 @@ import { createMinimap } from './minimap.js';
 import { Challenges } from './challenges.js';
 import { Achievements, ACH_IDS } from './achievements.js';
 import { createUI } from './ui.js';
-import { createSceneRig } from './scene.js';
+import { createSceneRig, applyTod } from './scene.js';
 import { createLimbs } from './limbs.js';
 
 // ---------------- рендер ----------------
@@ -50,6 +50,7 @@ world.group.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShad
 const urlRoute = params.get('route') === 'roofs' ? 'roofs' : null;
 if (urlRoute) world.setRoute(urlRoute);
 scene.add(world.group);
+  applyTod(rig, world, opts.tod);
 
 const player = new Player(world);
 // старт на обучающем курсе (случайный город — клавиша T)
@@ -277,6 +278,7 @@ session.onFinish = ({ time, best, record, splits, top, placement, medal }) => {
     deaths: session.deaths,
     respawns: session.player.respawnCount - session.seenRespawns,
     ghost: session.ghost,
+    night: opts.tod === 'night',
   });
   ui.achLine(ach.count().got, ACH_IDS.length);
   if (ach._newNames && ach._newNames.length) ui.showNewAchievements(ach._newNames);
@@ -356,6 +358,7 @@ function switchWorld(to) {
   world = next;
   world.group.visible = true;
   scene.add(world.group);
+  applyTod(rig, world, opts.tod);
   player.world = world;
   session.world = world;
   nav.setWorld(world);
