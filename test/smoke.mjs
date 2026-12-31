@@ -1813,7 +1813,7 @@ check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.
 
   // S6: ачивки — реестр, unlock, merge, note
   const { ACH_IDS, ACH_META, Achievements } = await import('../src/achievements.js');
-  check('S6: 31 ачивок в реестре', ACH_IDS.length === 31, `${ACH_IDS.length}`);
+  check('S6: 33 ачивок в реестре', ACH_IDS.length === 33, `${ACH_IDS.length}`);
   const ach = new Achievements();
   const unlocked = ach.unlock('zip_first');
   check('S6: unlock возвращает true', unlocked === true, `${unlocked}`);
@@ -1822,7 +1822,7 @@ check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.
   check('S6: finish-note unlock', ach.count().got >= 3, `${ach.count().got}`);
   ach.merge(['beacon_5', 'speed18']);
   check('S6: merge серверного списка', ach.count().got >= 7, `${ach.count().got}`);
-  check('S6: count/all', ach.count().got === ach.all().filter(a => a.got).length && ach.all().length === 31, `${ach.count().got}`);
+  check('S6: count/all', ach.count().got === ach.all().filter(a => a.got).length && ach.all().length === 33, `${ach.count().got}`);
 
   // S7: дуэли — реестр, note, валидация точки
   check('S7: 4 дуэльных ачивки в реестре', ACH_IDS.includes('duel_first') && ACH_IDS.includes('duel_win') && ACH_IDS.includes('duel_win5') && ACH_IDS.includes('duel_streak3'), 'ok');
@@ -1874,3 +1874,23 @@ process.exit(failures === 0 ? 0 : 1);
 
   const SC2 = await import('../src/scene.js');
   check('S10: todPalette — day совпадает с нынешними значениями', SC2.todPalette('day').bg === 0x8fb4d9 && SC2.todPalette('day').fog === 0x8fb4d9 && SC2.todPalette('day').hemiIntensity === 0.95 && SC2.todPalette('day').sunIntensity === 1.15, 'ok');
+
+  // S11: стиль-рейтинг — Style, achievements, toast
+  const ST = await import('../src/style.js');
+  const s = new ST.Style();
+  check('S11: zip даёт 150 и combo 1', s.zip(1000).points === 150 && s.score === 150 && s.combo === 1, `${s.score}`);
+  const r = s.land(0, true);
+  check('S11: land после зипа даёт 100', r.points === 100 && s.score === 250 && s.combo === 2, `${s.score}`);
+  const r2 = s.land(1.2, true);
+  check('S11: land после зипа с полётом даёт 100+100', r2.points === 100 && s.score === 450 && s.combo === 3, `${s.score}`);
+  check('S11: wall каждые 0.5 с', s.wall(0.5).points === 40 && s.score === 490, `${s.score}`);
+  check('S11: slide каждые 0.5 с', s.slide(0.5).points === 30 && s.score === 520, `${s.score}`);
+  check('S11: climb каждые 0.5 с', s.climb(0.5).points === 30 && s.score === 550, `${s.score}`);
+  check('S11: air >= 1.0 с даёт 100', s.air(1.0).points === 100 && s.score === 650, `${s.score}`);
+  s.tick(1000 + 5);
+  check('S11: combo сброс при gap > 4 с', s.combo === 0 && s.mult === 1, `${s.combo}`);
+  check('S11: death сбрасывает combo', s.death() === null && s.combo === 0 && s.mult === 1, `${s.combo}`);
+  check('S11: best рекорд сохраняется', s.best === 650, `${s.best}`);
+  const ach4 = new Achievements();
+  check('S11: style_1000 unlock', ach4.note('style', { score: 1000, combo: 5 }) === true, 'ok');
+  check('S11: style_combo5 unlock', ach4.note('style', { score: 1000, combo: 5 }) === true || ach4.got.has('style_combo5'), 'ok');

@@ -97,6 +97,8 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
   const optTod = el('optTod');
   const optReset = el('optReset');
   const fpsEl = el('fps');
+  const styleEl = el('style');
+  const styleBestEl = el('styleBest');
 
   let muted = false;
   let duelStats = { wins: 0, losses: 0 };
@@ -107,6 +109,17 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
   // ---- оверлей: ник, комната, ссылка «сыграем вместе» ----
   function updateRoom() {
     if (roomInfo) roomInfo.textContent = roomLabel(world, mapSeed());
+  }
+
+  // S11: лучший стиль — под оверлеем, обновляется не чаще 1 раза в секунду
+  let styleBestT = 0;
+  function updateStyleBest(style) {
+    if (!styleBestEl) return;
+    if (Date.now() - styleBestT < 1000) return;
+    styleBestT = Date.now();
+    const best = style.best;
+    styleBestEl.textContent = `Лучший стиль: ${best}`;
+    styleBestEl.classList.toggle('hidden', best <= 0);
   }
 
   // S8: блок «Забег дня» — чистые строки из day.js, обновляется не чаще 1 раза в секунду
@@ -345,7 +358,7 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
   // кадр: таймер, состояние, скорость, энергия, подсказка про зиплайн
   // цель по времени (S9): ближайший «не взятый» порог, не чаще 4–5 раз в секунду
   let targetT = 0;
-  function updateHud({ dt, paused }) {
+  function updateHud({ dt, paused, style }) {
     timerEl.textContent = fmt(session.runT);
     timerEl.classList.toggle('hidden', session.finished || (!session.runOn && session.runT === 0));
     if (session.splitT <= 0) splitEl.classList.add('hidden');
@@ -371,6 +384,12 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     const spd = Math.max(player.vel.length(), player.state === 'wall' && player.wall ? player.wall.s : 0);
     speedEl.textContent = `${Math.round(spd * 3.6)} км/ч`;
     energyFill.style.width = `${Math.round((player.energy / 3.5) * 100)}%`;
+
+    // S11: стиль-рейтинг — только в свободном режиме (не в забеге)
+    if (!session.runOn && !session.finished && !paused && style) {
+      styleEl.textContent = `Стиль: ${style.score} · ×${style.mult}`;
+      styleEl.classList.remove('hidden');
+    } else if (styleEl) styleEl.classList.add('hidden');
 
     // подсказка про зиплайн держится 3 с после подхода
     let hint = '';
@@ -450,5 +469,6 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     achLine, achPanel, hideAchPanel, bindAchPanel, showNewAchievements,
     showDuelInvite, hideDuelInvite, showDuelHud, updateDuelHud, hideDuelHud, updateDuelStats, setDuelStats,
     get lastFinish() { return lastFinish; },
+    updateStyleBest,
   };
 }

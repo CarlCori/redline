@@ -18,11 +18,13 @@ import { Achievements, ACH_IDS } from './achievements.js';
 import { createUI } from './ui.js';
 import { createSceneRig, applyTod } from './scene.js';
 import { createLimbs } from './limbs.js';
+import { Style } from './style.js';
 
 // ---------------- рендер ----------------
 
 const app = document.getElementById('app');
 let lastWall = false;
+let wasSlide = false, wasClimb = false, wasAir = false, wasGround = false;
 
 // настройки игрока: localStorage + ?sens/&fov/&shadows
 const opts = { ...loadOpts(), ...optsFromUrl(location.search) };
@@ -77,6 +79,7 @@ const nav = createNav({
 });
 
 const ach = new Achievements();
+const style = new Style();
 const session = new Session({
   world, player,
   best: readJSON('redline.best'), top: readJSON('redline.top'),
@@ -287,6 +290,7 @@ session.onFinish = ({ time, best, record, splits, top, placement, medal }) => {
 };
 // падение в лаву: короткое сообщение и звук, таймер забега не прерывается
 session.onDeath = ({ deaths, cp }) => {
+  style.death();
   ui.toast(`Упал! CP ${cp} · смертей ${deaths}`, 2000);
   if (!ui.isMuted()) audio.play('hardland', 0.5);
 };
@@ -511,7 +515,9 @@ function loop(now) {
   const myBest = session.best[session.world.route];
   const meMs = myBest != null ? myBest * 1000 : null;
   ui.updateDay({ seed: session.seed(), msToNext, myBest: meMs, leader, meId, meMs, isDayRoom });
-  ui.updateHud({ dt, paused });
+  ui.updateStyleBest(style);
+  style.tick(performance.now());
+  ui.updateHud({ dt, paused, style });
   nav.updateNav();
 
   // ветер по высоте и скорости; скрип зиплайна
@@ -571,6 +577,18 @@ function loop(now) {
   }
   wasZip = onZip;
 
+  // S11: стиль — зип (один раз на заход), приземление после зипа
+  if (onZip && !zipSeen) {
+    const r = style.zip(performance.now());
+    if (r) ui.toast(`+${r.points} ЗИП ×${r.mult}`, 1800);
+    ach.note('style', { score: style.score, combo: style.combo });
+  }
+  if (wasZip && !onZip && player.state !== 'zip') {
+    const r = style.land(0, true);
+    if (r) ui.toast(`+${r.points} ПРИЗЕМЛЕНИЕ ×${r.mult}`, 1800);
+    ach.note('style', { score: style.score, combo: style.combo });
+  }
+
   // S6: бег по стене — накопление подъёма
   const wasWall = player.state === 'wall';
   if (wasWall) {
@@ -580,6 +598,17 @@ function loop(now) {
     if (lastWall) ach.note('wallLand');
   }
   lastWall = wasWall;
+
+  // S11: стиль — воллран, подкат, труба, полёт
+  if (wasWall) { const r = style.wall(dt); if (r) { ui.toast(`+${r.points} ВОЛЛ ×${r.mult}`, 1800); ach.note('style', { score: style.score, combo: style.combo }); } }
+  if (!wasWall && lastWall) style.wallEnd();
+  if (player.sliding) { const r = style.slide(dt); if (r) { ui.toast(`+${r.points} ПОДКАТ ×${r.mult}`, 1800); ach.note('style', { score: style.score, combo: style.combo }); } }
+  if (!player.sliding && wasSlide) style.slideEnd();
+  if (player.state === 'climb') { const r = style.climb(dt); if (r) { ui.toast(`+${r.points} ТРУБА ×${r.mult}`, 1800); ach.note('style', { score: style.score, combo: style.combo }); } }
+  if (player.state !== 'climb' && wasClimb) style.climbEnd();
+  if (player.state === 'air' && !player.grounded) { const r = style.air(dt); if (r) { ui.toast(`+${r.points} ПОЛЁТ ×${r.mult}`, 1800); ach.note('style', { score: style.score, combo: style.combo }); } }
+  if (player.grounded && !wasGround && wasAir) { const r = style.land(0, false); if (r) { ui.toast(`+${r.points} ПРИЗЕМЛЕНИЕ ×${r.mult}`, 1800); ach.note('style', { score: style.score, combo: style.combo }); } }
+  wasSlide = player.sliding; wasClimb = player.state === 'climb'; wasAir = player.state === 'air' && !player.grounded; wasGround = player.grounded;
 
   // S6: скорость
   const spd = player._horizLen();

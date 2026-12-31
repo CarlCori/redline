@@ -112,6 +112,7 @@
     #dayBlock.hidden { display: none; }
     #target { position: absolute; right: 16px; top: 140px; font-size: 11px; color: #ffd27f; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; background: rgba(0,0,0,0.35); padding: 4px 6px; border-radius: 6px; max-width: 190px; white-space: pre-line; }
     #target.hidden { display: none; }
+    #style { position: absolute; right: 16px; top: 356px; font-size: 13px; color: #8affc1; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; background: rgba(0,0,0,0.35); padding: 4px 6px; border-radius: 6px; }
     #achLine { position: absolute; right: 16px; top: 322px; font-size: 13px; color: #ffd27f; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; background: rgba(0,0,0,0.35); padding: 4px 6px; border-radius: 6px; }
     #achPanel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 520px; max-height: 70vh; overflow-y: auto; background: rgba(8,12,18,0.92); border: 1px solid #3a4c5e; border-radius: 10px; padding: 14px 18px; color: #e8eef5; z-index: 30; }
     #achPanel .t { font-size: 18px; font-weight: 700; color: #ffd27f; margin-bottom: 8px; }
@@ -129,7 +130,7 @@
     #duelHud { position: absolute; right: 16px; top: 356px; width: 176px; font-size: 13px; color: #8affc1; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; background: rgba(0,0,0,0.35); padding: 4px 6px; border-radius: 6px; border-left: 2px solid #8affc1; }
     #duelHud .t { font-weight: 700; }
     #duelHud.hidden { display: none; }
-    #duelStats { position: absolute; right: 16px; top: 392px; font-size: 13px; color: #ffd27f; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; background: rgba(0,0,0,0.35); padding: 4px 6px; border-radius: 6px; }
+    #duelStats { position: absolute; right: 16px; top: 428px; font-size: 13px; color: #ffd27f; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; background: rgba(0,0,0,0.35); padding: 4px 6px; border-radius: 6px; }
   </style>
 </head>
 <body>
@@ -166,6 +167,7 @@
     <div id="beacon">Маяки 0/16</div>
     <div id="chal" class="hidden"><div class="t"></div><div class="s"></div></div>
     <div id="achLine">Ачивки: 0/30</div>
+    <div id="style" class="hidden"></div>
     <div id="duelHud" class="hidden"><div class="t"></div><div class="s"></div></div>
     <div id="duelStats"></div>
     <div id="toast" class="hidden"></div>
@@ -228,6 +230,7 @@
       <div id="achPanel" class="hidden"><div class="t">Ачивки 0/26</div><div class="body"></div><button class="close" type="button">Закрыть</button></div>
     </details>
     <div class="start">Кликните, чтобы играть</div>
+    <div id="styleBest" class="hidden">Лучший стиль: 0</div>
     <div class="devNote">Управление: клавиатура + мышь (тач и геймпад не поддерживаются)</div>
   </div>
   <script type="module" src="/src/main.js"></script>

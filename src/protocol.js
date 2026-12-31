@@ -20,6 +20,7 @@ export const ACH_IDS = [
   'streak_3', 'streak_7', 'room_2', 'history_10', 'day_top', 'marathon_day',
   'duel_first', 'duel_win', 'duel_win5', 'duel_streak3',
   'night_run',
+  'style_1000', 'style_combo5',
 ];
 
 // S6: id ачивки валидируется по реестру
