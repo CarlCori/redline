@@ -17,3 +17,11 @@
 - **30.12** · OpenCode v2.7.0 поставлен отдельно (`opencode2` → `~/.opencode/bin/opencode`), в его конфиге провайдер `neutrino/neutrino-2`; старый `opencode` 1.18.35 и Orca не тронуты · для сравнения харнессов
 - **30.12** · Rattle (Anthropic) не используем (x86-64 Linux, ~32 ГБ RAM, pre-alpha, язык модели не известен); из open-rattle взята только идея анти-чита → `test_guard`
 - **31.12** · S10 (ночь) — `tod` в `opts.js`, `todPalette`/`applyTod` в `scene.js`, `world.facadeMats`; `night_run` в `protocol.js`/`achievements.js`; `#optTod` в `index.html`/`ui.js` · `src/scene.js`, `src/opts.js`, `src/world.js`, `src/ui.js`, `src/main.js`, `src/achievements.js`, `src/protocol.js`, `index.html`, `test/smoke.mjs`
+
+## S11 — стиль-рейтинг
+- Style — чистая логика, без DOM/three.
+- Счёт за сессию (с загрузки), best в redline.style.
+- Комбо: ×1.25 за каждые 2 трюка, макс ×4, сброс при gap > 4 с.
+- Death сбрасывает combo, не сбрасывает score.
+- HUD стиль скрыт в забеге/при pause.
+- Achievements: style_1000, style_combo5.
