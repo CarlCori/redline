@@ -25,3 +25,4 @@
 - Death сбрасывает combo, не сбрасывает score.
 - HUD стиль скрыт в забеге/при pause.
 - Achievements: style_1000, style_combo5.
+- **01.01** · S12 (70b2e26) — туториал: чистая машина состояний (`src/tutorial.js`), localStorage `redline.tutorial`, 4 шага (Space/C/W/E); `src/aim.js` — `aimAt`/`lerpYaw`; `KeyF` — лейт-aim на чекпоинт; `tutorial_done` ачивка · `src/tutorial.js`, `src/aim.js`, `src/main.js`, `src/ui.js`, `src/player.js`, `src/input.js`, `index.html`, `src/achievements.js`, `test/smoke.mjs`
