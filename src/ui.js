@@ -270,9 +270,9 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
       const title = g === 'limbs' ? 'Руки и ноги' : g === 'ghost' ? 'Призрак' : 'След зипа';
       rows.push(`<h3>${title}</h3>`);
       for (const item of items) {
-        const owned = owned(item.price, ach);
+        const isOwned = owned(item.price, ach);
         const selected = cos[g] === item.id;
-        rows.push(`<button class="chip ${owned ? 'owned' : 'locked'} ${selected ? 'selected' : ''}" data-group="${g}" data-id="${item.id}" ${owned ? '' : ' disabled'}>${item.name}${owned ? '' : ` — ачивка: ${item.price ? (ACH_META[item.price]?.title || item.price) : ''}`}</button>`);
+        rows.push(`<button class="chip ${isOwned ? 'owned' : 'locked'} ${selected ? 'selected' : ''}" data-group="${g}" data-id="${item.id}" ${isOwned ? '' : ' disabled'}>${item.name}${isOwned ? '' : ` — ачивка: ${item.price ? (ACH_META[item.price]?.title || item.price) : ''}`}</button>`);
       }
     }
     body.innerHTML = rows.join('');
