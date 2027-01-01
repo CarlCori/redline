@@ -2,7 +2,7 @@ import { fmt, MEDAL_NAMES, goalText } from './session.js';
 import { dayBlockLines } from './day.js';
 import { saveOpts, OPTS_DEFAULT } from './opts.js';
 import { COSMETICS, DEFAULT, load, save, find, paletteFor, owned, valid, toastFor } from './cosmetics.js';
-import { ACH_META } from './achievements.js';
+import { ACH_IDS, ACH_META } from './achievements.js';
 import { applyTod } from './scene.js';
 import { mapSeed } from './world.js';
 
@@ -244,9 +244,13 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     const box = el('achBox');
     if (!box || !p) return;
     p.querySelector('.close')?.addEventListener('click', () => p.classList.add('hidden'));
-    box.addEventListener('click', (e) => {
-      if (e.target && e.target.closest && e.target.closest('input, button, details, summary, label, a')) return;
-      p.classList.remove('hidden');
+    box.addEventListener('toggle', () => {
+      if (box.open) {
+        const list = ACH_IDS.map((id) => ({ id, title: ACH_META[id]?.title || id, desc: ACH_META[id]?.desc || '', got: ach.got.has(id) }));
+        achPanel(list);
+      } else {
+        hideAchPanel();
+      }
     });
   }
 
@@ -276,10 +280,13 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
   function bindCosPanel() {
     if (!cosBox || !cosPanel) return;
     cosPanel.querySelector('.close')?.addEventListener('click', () => cosPanel.classList.add('hidden'));
-    cosBox.addEventListener('click', (e) => {
-      if (e.target && e.target.closest && e.target.closest('input, button, details, summary, label, a')) return;
-      cosPanel.classList.remove('hidden');
-      renderCosPanel();
+    cosBox.addEventListener('toggle', () => {
+      if (cosBox.open) {
+        cosPanel.classList.remove('hidden');
+        renderCosPanel();
+      } else {
+        cosPanel.classList.add('hidden');
+      }
     });
     cosPanel.addEventListener('click', (e) => {
       const chip = e.target.closest('button[data-group]');
