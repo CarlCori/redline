@@ -115,6 +115,16 @@ export function startRelay({ port = 8790, dbPath = ':memory:', host = '127.0.0.1
     if (u.pathname === '/redline/api/health') {
       return send(200, { ok: true, rooms: rooms.size, players: [...rooms.values()].reduce((n, r) => n + r.players.size, 0), ver: VERSION });
     }
+    if (u.pathname === '/redline/api/stats') {
+      const since = Number(u.searchParams.get('since') || 0);
+      const qRuns = db.prepare('SELECT route, count(*) AS n, min(ms) AS best, avg(ms) AS avg, max(ms) AS worst, count(*) AS total FROM runs WHERE (? = 0 OR created_at >= ?) GROUP BY route ORDER BY route');
+      const qPlayers = db.prepare('SELECT pid, count(*) AS n FROM runs WHERE (? = 0 OR created_at >= ?) GROUP BY pid');
+      const routes = qRuns.all(since, since).map((r) => ({ route: r.route, n: r.n, best: r.best, avg: Math.round(r.avg), worst: r.worst }));
+      const players = qPlayers.all(since, since).length;
+      const runs = qRuns.all(since, since).reduce((s, r) => s + r.n, 0);
+      const last24 = db.prepare('SELECT count(*) AS n FROM runs WHERE created_at >= ?').get(Date.now() - 24 * 3600 * 1000)?.n || 0;
+      return send(200, { ok: true, runs: runs, players: players, last24: last24, routes: routes });
+    }
     if (u.pathname === '/redline/api/records') {
       const route = (u.searchParams.get('route') || 'city').slice(0, 24);
       const seed = Number(u.searchParams.get('seed') || 0) || 0;

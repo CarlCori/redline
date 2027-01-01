@@ -1,0 +1,14 @@
+{
+  "name": "REDLINE — городской паркур",
+  "short_name": "REDLINE",
+  "description": "Городской паркур: стены, уступы, зиплайны, небоскрёбы.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d1322",
+  "theme_color": "#0d1322",
+  "icons": [
+    { "type": "image/svg+xml", "sizes": "192x192", "purpose": "any", "url": "./icon.svg" },
+    { "type": "image/svg+xml", "sizes": "512x512", "purpose": "any", "url": "./icon.svg" }
+  ]
+}

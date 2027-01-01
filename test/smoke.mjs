@@ -955,6 +955,8 @@ async function runOnlineE2E(createServer, startRelay) {
   const health = JSON.parse((await api('/redline/api/health')).body);
   check('API здоровья отвечает', health.ok === true && health.ver === 1, JSON.stringify(health));
   check('неизвестный endpoint — 404', (await api('/redline/api/нет')).code === 404, '');
+  const apiStats = JSON.parse((await api('/redline/api/stats')).body);
+  check('S14: stats API — ok:true и runs>=0', apiStats.ok === true && apiStats.runs >= 0 && Array.isArray(apiStats.routes), JSON.stringify(apiStats));
 
   // ---- вторая комната: личное время, телепорт, зип, отсев финиша ----
   const mk2 = (name) => new N.Net({ scene: new T.Scene(), route: 'course', seed: 99, name, url, persist: false });
@@ -1964,6 +1966,19 @@ check('вызовы: 8 шаблонов', CHALLENGES.length === 8 && CHALLENGES.
   const ach4 = new Achievements();
   check('S11: style_1000 unlock', ach4.note('style', { score: 1000, combo: 5 }) === true || ach4.got.has('style_1000'), 'ok');
   check('S11: style_combo5 unlock', ach4.note('style', { score: 1000, combo: 5 }) === true || ach4.got.has('style_combo5'), 'ok');
+
+  // S14: PWA и гигиена
+  const manifest = JSON.parse(readFileSync('public/manifest.webmanifest', 'utf8'));
+  check('S14: manifest валидный JSON', manifest.name === 'REDLINE — городской паркур' && manifest.start_url === './' && manifest.display === 'standalone' && Array.isArray(manifest.icons) && manifest.icons.length >= 2, JSON.stringify(manifest.name));
+  check('S14: sw.js существует и содержит fetch', readFileSync('public/sw.js', 'utf8').includes('fetch'), 'ok');
+  const html = readFileSync('index.html', 'utf8');
+  check('S14: index.html — rel=manifest и rel=icon', html.includes('rel="manifest"') && html.includes('rel="icon"'), 'ok');
+  check('S14: index.html — og-мета', html.includes('property="og:title"') && html.includes('property="og:description"') && html.includes('property="twitter:card"'), 'ok');
+  check('S14: package.json версия 0.2.0', JSON.parse(readFileSync('package.json', 'utf8')).version === '0.2.0', 'ok');
+  check('S14: vite.config.js define __VER__', readFileSync('vite.config.js', 'utf8').includes('__VER__'), 'ok');
+  const distAssets = await import('node:fs').then((fs) => fs.readdirSync('dist/assets'));
+  const distJs = readFileSync('dist/assets/' + distAssets.find((f) => f.endsWith('.js')), 'utf8');
+  check('S14: собранный бандл содержит __ver', distJs.includes('window.__ver') || distJs.includes('__ver'), 'ok');
 
   console.log("FAIL", failures);
   process.exit(failures ? 1 : 0);

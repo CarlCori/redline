@@ -485,6 +485,26 @@ if (params.get('debug') === '1') {
   };
 }
 
+// ---- версия + SW + ошибки ----
+window.__ver = __VER__;
+const devNoteEl = document.getElementById('devNote');
+if (devNoteEl) devNoteEl.textContent = `REDLINE v${__VER__} · клавиатура + мышь`;
+
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  let toastShown = false;
+  navigator.serviceWorker.updatefound?.addEventListener('updatefound', () => {
+    if (toastShown) return;
+    toastShown = true;
+    const t = document.getElementById('toast');
+    if (t) { t.textContent = 'Обновление игры — перезагрузите страницу (Ctrl+F5)'; t.classList.remove('hidden'); setTimeout(() => t.classList.add('hidden'), 4000); }
+  });
+}
+
+window.addEventListener('error', (e) => {
+  console.error('[redline] ' + (e.message || e.error?.message || String(e)));
+});
+
 // ---------------- цикл ----------------
 
 let prev = performance.now();

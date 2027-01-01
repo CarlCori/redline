@@ -486,11 +486,10 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
   }
 
   function resetRecords() {
-    localStorage.removeItem('redline.best');
-    localStorage.removeItem('redline.top');
-    localStorage.removeItem('redline.ghost');
+    const keys = ['redline.best', 'redline.top', 'redline.ghost', 'redline.cos', 'redline.style', 'redline.tutorial', 'redline.ach', 'redline.ach.counters', 'redline.streak', 'redline.beacons'];
+    for (const k of keys) localStorage.removeItem(k);
     session.best = {}; session.top = {}; session.ghosts = {}; session.ghost = null;
-    localStorage.removeItem('redline.cos');
+    session.beacons = [];
   }
 
   function showDuelInvite(m) {
