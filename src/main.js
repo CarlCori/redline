@@ -475,7 +475,7 @@ if (params.get('debug') === '1') {
     get finished() { return session.finished; },
     get frames() { return renderer.info.render.frame; },
     get route() { return world.route; },
-    resetRecords: () => ui.resetRecords(),
+    resetRecords: () => { ui.resetRecords(); style.death(); tutorial.reset(); },
     teleport(i) {
       const c = world.checkpoints[i];
       if (!c) return false;

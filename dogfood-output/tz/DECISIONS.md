@@ -30,3 +30,4 @@
 - **01.01** · Прод обновлён: `dist/` → `/var/www/redline/` (assets с `--delete`), `relay.mjs` + `protocol.js` → `~/redline-server/`, `sudo systemctl restart redline-relay`; живой бандл `index-Cm6f3zRJ.js` содержит `redline.tutorial`, `duel_win`, `day_top`, `style_combo`, `medal_gold`
 - **01.01** · Полный тест после S12: `vite build` ok, `smoke.mjs` 327 PASS / 0 FAIL (7,8 с), `challenges.mjs` ok, `fuzz.mjs 5` — 0 нарушений; hooks self-test 22/22
 - **01.01** · S13 (577dbf8) — косметика за ачивками: `src/cosmetics.js` (чистые данные + helpers), limbs/ghost/trail палитры, `owned`/`valid`/`toastFor`; `src/limbs.js`/`src/ghost.js`/`src/main.js`/`src/ui.js` применяют; `test/smoke.mjs` — S13 тесты (fake store для achievements). Pushed to origin/main.
+- **01.01** · S14 (142c5af) — PWA: manifest/sw/icons, og-мета, __ver, SW registration в PROD, resetRecords (ключевые localStorage + session + ach), stats API (runs/players/last24/routes); smoke 336 PASS / 0 FAIL. Pushed.
