@@ -25,7 +25,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(
       fetch(e.request.clone())
         .then((res) => {
-          if (res.ok) self.caches.open(CACHE).then((c) => c.put(e.request, res.clone()));
+          if (res.ok) { const copy = res.clone(); self.caches.open(CACHE).then((c) => c.put(e.request, copy)); }
           return res;
         })
         .catch(() => self.caches.open(CACHE).then((c) => c.match(e.request)))
@@ -37,7 +37,7 @@ self.addEventListener('fetch', (e) => {
       self.caches.open(CACHE).then((c) => c.match(e.request)).then((res) => {
         if (res) return res;
         return fetch(e.request).then((r) => {
-          if (r.ok) self.caches.open(CACHE).then((c) => c.put(e.request, r.clone()));
+          if (r.ok) { const copy = r.clone(); self.caches.open(CACHE).then((c) => c.put(e.request, copy)); }
           return r;
         });
       })
@@ -47,7 +47,7 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     fetch(e.request)
       .then((res) => {
-        if (res.ok) self.caches.open(CACHE).then((c) => c.put(e.request, res.clone()));
+        if (res.ok) { const copy = res.clone(); self.caches.open(CACHE).then((c) => c.put(e.request, copy)); }
         return res;
       })
       .catch(() => self.caches.open(CACHE).then((c) => c.match(e.request)))

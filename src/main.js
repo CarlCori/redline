@@ -40,7 +40,6 @@ scene.add(camera); // риг viewmodel должен быть в сцене
 limbs.setVisible(opts.limbs !== false);
 
 // S13: косметика — палитры, цвет призрака, след зипа
-const cos = valid(load(), ach);
 const applyCos = () => {
   const pal = paletteFor(cos.limbs);
   if (pal) limbs.applyPalette(pal);
@@ -98,6 +97,7 @@ const nav = createNav({
 });
 
 const ach = new Achievements();
+const cos = valid(load(), ach);
 const style = new Style();
 const tutorial = new Tutorial({
   getItem: (k) => {
