@@ -17,3 +17,7 @@
 ## Дальше
 - Проверить SW в браузере (install/update).
 - Возможный follow-up: style.death()/tutorial.reset() — если нужно, вынести в main.js через ui.resetRecords() или передать в createUI.
+
+## Дополнительно (e50372a)
+- resetRecords — полный: redline.opts в списке ключей; style.death() + tutorial.reset() вынесены в main.js (style/tut не в createUI scope).
+- smoke 336 PASS / 0 FAIL.

@@ -80,3 +80,8 @@ Headless-проверка «0 JS-исключений» не доказывае�
 забег пишется в `runs` с `pid`. В `openDb` сначала CREATE TABLE, потом миграция `ALTER TABLE runs
 ADD COLUMN pid`, и только потом индексы — иначе `CREATE INDEX … ON runs(pid)` падает на старой базе.
 Проверка: `node /tmp/dbq.mjs` на сервере считает строки, `curl /redline/api/health` — жив ли релей.
+
+## PWA и API
+- PWA: `public/manifest.webmanifest` + `public/sw.js` + `public/icon.svg`; SW регистрируется только в проде.
+- API: `/redline/api/stats` — статистика по `runs` (runs/players/last24/routes); `/redline/api/records`, `/redline/api/health`.
+- ТЗ в `dogfood-output/tz/*.md`, выполненные — в `dogfood-output/tz/completed/`.

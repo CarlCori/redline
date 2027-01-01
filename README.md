@@ -77,3 +77,15 @@ npm run check    # тесты + сборка
 Релей на сервере: `~/redline-server` (`server/relay.mjs` + `src/protocol.js`, пакет `ws`),
 юнит systemd `redline-relay` (порт 8790, база `records.db`), в nginx — локация
 `location /redline/ws` с `Upgrade`/`Connection` на `127.0.0.1:8790`. Один http-сервер релея обслуживает и WebSocket (`/redline/ws`), и API (`/redline/api/`).
+
+## PWA
+Игра устанавливается как PWA: `public/manifest.webmanifest` + `public/sw.js` (офлайн-кэш) + `public/icon.svg`.
+В `index.html` — `rel="manifest"` и `rel="icon"`. Регистрация SW — только в проде (`import.meta.env.PROD`).
+
+## API
+- `GET /redline/api/records?route=…&seed=…` — таблица рекордов;
+- `GET /redline/api/health` — статус релея;
+- `GET /redline/api/stats` — статистика по `runs`: `runs`, `players`, `last24`, `routes` (min/avg/worst); опционально `?since=<ms>`.
+
+## ТЗ и completed
+Новые ТЗ лежат в `dogfood-output/tz/*.md`, выполненные — в `dogfood-output/tz/completed/`.

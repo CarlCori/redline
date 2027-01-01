@@ -45,7 +45,7 @@ const applyCos = () => {
   const pal = paletteFor(cos.limbs);
   if (pal) limbs.applyPalette(pal);
   const g = find('ghost', cos.ghost);
-  if (g) {
+  if (g && ghostAv) {
     ghostAv.group.traverse((o) => {
       if (o.material) o.material.color.setHex(g.color);
     });
@@ -54,7 +54,6 @@ const applyCos = () => {
     // trail создан ниже (в loop)
   }
 };
-applyCos();
 
 // ---------------- мир и игрок ----------------
 
@@ -182,6 +181,7 @@ ghostAv.group.traverse((o) => {
 });
 ghostAv.group.visible = false;
 scene.add(ghostAv.group);
+applyCos();
 
 ui.updateRoom();
 ui.updateRecLink();
@@ -491,14 +491,15 @@ const devNoteEl = document.getElementById('devNote');
 if (devNoteEl) devNoteEl.textContent = `REDLINE v${__VER__} · клавиатура + мышь`;
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
-  let toastShown = false;
-  navigator.serviceWorker.updatefound?.addEventListener('updatefound', () => {
-    if (toastShown) return;
-    toastShown = true;
-    const t = document.getElementById('toast');
-    if (t) { t.textContent = 'Обновление игры — перезагрузите страницу (Ctrl+F5)'; t.classList.remove('hidden'); setTimeout(() => t.classList.add('hidden'), 4000); }
-  });
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    let toastShown = false;
+    reg.addEventListener('updatefound', () => {
+      if (toastShown) return;
+      toastShown = true;
+      const t = document.getElementById('toast');
+      if (t) { t.textContent = 'Обновление игры — перезагрузите страницу (Ctrl+F5)'; t.classList.remove('hidden'); setTimeout(() => t.classList.add('hidden'), 4000); }
+    });
+  }).catch(() => {});
 }
 
 window.addEventListener('error', (e) => {
@@ -691,8 +692,7 @@ function loop(now) {
   }
 
   // S13: след зипа — THREE.Line из последних точек, гаснет через 0.3 с
-  // S13: след зипа — THREE.Line из последних точек, гаснет через 0.3 с
-  const trail = cos.trail === 'spark' ? (scene.getObjectByName('zipTrail') || null) : null;
+  let trail = cos.trail === 'spark' ? (scene.getObjectByName('zipTrail') || null) : null;
   if (cos.trail === 'spark') {
     if (!trail) {
       trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffd27f }));

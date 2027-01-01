@@ -11,5 +11,5 @@ jobs:
         with:
           node-version: '22' # на сервере тоже 22: нужен node:sqlite для рекордов
       - run: npm install
-      - run: npm test
       - run: npm run build
+      - run: npm test
