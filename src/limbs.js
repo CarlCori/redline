@@ -10,6 +10,8 @@ const PANTS = 0x2c2f36;
 const SHOE = 0x1a1c22;
 
 const mat = (color) => new THREE.MeshLambertMaterial({ color });
+const mats = [];
+const trackMat = (role, color) => { const m = mat(color); mats.push({ role, m }); return m; };
 const box = (w, h, d, m) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
 
 export function createLimbs(camera) {
@@ -20,15 +22,15 @@ export function createLimbs(camera) {
   // рука: плечо → предплечье → кисть
   const makeArm = (side) => {
     const shoulder = new THREE.Group();
-    const upper = box(0.09, 0.30, 0.09, mat(SLEEVE));
+    const upper = box(0.09, 0.30, 0.09, trackMat('sleeve', SLEEVE));
     upper.position.y = -0.15;
     shoulder.add(upper);
     const elbow = new THREE.Group();
     elbow.position.y = -0.30;
-    const fore = box(0.08, 0.28, 0.08, mat(SKIN));
+    const fore = box(0.08, 0.28, 0.08, trackMat('skin', SKIN));
     fore.position.y = -0.14;
     elbow.add(fore);
-    const hand = box(0.09, 0.10, 0.11, mat(SKIN));
+    const hand = box(0.09, 0.10, 0.11, trackMat('skin', SKIN));
     hand.position.y = -0.30;
     elbow.add(hand);
     shoulder.add(elbow);
@@ -40,15 +42,15 @@ export function createLimbs(camera) {
   // нога: бедро → голень → ступня
   const makeLeg = (side) => {
     const hip = new THREE.Group();
-    const thigh = box(0.11, 0.42, 0.11, mat(PANTS));
+    const thigh = box(0.11, 0.42, 0.11, trackMat('pants', PANTS));
     thigh.position.y = -0.21;
     hip.add(thigh);
     const knee = new THREE.Group();
     knee.position.y = -0.42;
-    const shin = box(0.09, 0.40, 0.09, mat(PANTS));
+    const shin = box(0.09, 0.40, 0.09, trackMat('pants', PANTS));
     shin.position.y = -0.20;
     knee.add(shin);
-    const foot = box(0.10, 0.07, 0.22, mat(SHOE));
+    const foot = box(0.10, 0.07, 0.22, trackMat('shoe', SHOE));
     foot.position.set(0, -0.42, -0.06);
     knee.add(foot);
     hip.add(knee);
@@ -76,6 +78,13 @@ export function createLimbs(camera) {
   };
 
   const api = {
+    applyPalette(p) {
+      if (!p) return;
+      for (const item of mats) {
+        const c = p[item.role];
+        if (c != null) item.m.color.setHex(c);
+      }
+    },
     group, arms, legs,
     get phase() { return phase; },
     setVisible(v) { group.visible = !!v; },

@@ -131,6 +131,16 @@
     #achPanel .row.miss { color: #7f8d9c; }
     #achPanel .row b { color: #ffd27f; }
     #achPanel .close { margin-top: 10px; background: #16202b; border: 1px solid #3a4c5e; color: #dbe6f0; border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+    #cosPanel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 520px; max-height: 70vh; overflow-y: auto; background: rgba(8,12,18,0.92); border: 1px solid #3a4c5e; border-radius: 10px; padding: 14px 18px; color: #e8eef5; z-index: 30; }
+    #cosPanel .t { font-size: 18px; font-weight: 700; color: #ffd27f; margin-bottom: 8px; }
+    #cosPanel .body { font-size: 13px; color: #dbe6f0; line-height: 1.55; }
+    #cosPanel h3 { font-size: 14px; color: #ffd27f; margin: 8px 0 4px; }
+    #cosPanel .chip { background: #16202b; border: 1px solid #3a4c5e; color: #cfe0f0; border-radius: 6px; padding: 6px 12px; cursor: pointer; margin: 2px 6px 2px 0; }
+    #cosPanel .chip.owned { border-color: #8affc1; color: #8affc1; }
+    #cosPanel .chip.selected { border-color: #ffd27f; color: #ffd27f; }
+    #cosPanel .chip.locked { color: #7f8d9c; border-color: #2b3a4a; }
+    #cosPanel .chip:disabled { cursor: not-allowed; }
+    #cosPanel .close { margin-top: 10px; background: #16202b; border: 1px solid #3a4c5e; color: #dbe6f0; border-radius: 8px; padding: 7px 12px; cursor: pointer; }
     #duelInvite { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 420px; background: rgba(8,12,18,0.92); border: 1px solid #3a4c5e; border-radius: 10px; padding: 14px 18px; color: #e8eef5; z-index: 30; }
     #duelInvite .t { font-size: 18px; font-weight: 700; color: #ffd27f; margin-bottom: 8px; }
     #duelInvite .body { font-size: 13px; color: #dbe6f0; line-height: 1.55; }
@@ -241,6 +251,10 @@
     <details id="achBox" class="keysBox">
       <summary>Ачивки</summary>
       <div id="achPanel" class="hidden"><div class="t">Ачивки 0/26</div><div class="body"></div><button class="close" type="button">Закрыть</button></div>
+    </details>
+    <details id="cosBox" class="keysBox">
+      <summary>Косметика</summary>
+      <div id="cosPanel" class="hidden"><div class="t">Косметика</div><div class="body"></div><button class="close" type="button">Закрыть</button></div>
     </details>
     <div class="start">Кликните, чтобы играть</div>
     <div id="styleBest" class="hidden">Лучший стиль: 0</div>

@@ -1,6 +1,8 @@
 import { fmt, MEDAL_NAMES, goalText } from './session.js';
 import { dayBlockLines } from './day.js';
 import { saveOpts, OPTS_DEFAULT } from './opts.js';
+import { COSMETICS, DEFAULT, load, save, find, paletteFor, owned, valid, toastFor } from './cosmetics.js';
+import { ACH_META } from './achievements.js';
 import { applyTod } from './scene.js';
 import { mapSeed } from './world.js';
 
@@ -69,7 +71,7 @@ export function stateText({ finished, paused, player }) {
   return STATE_NAMES[player.state] || player.state;
 }
 
-export function createUI({ world, player, session, net, input, audio, opts, renderer, sun, nav }) {
+export function createUI({ world, player, session, net, input, audio, opts, renderer, sun, nav, ach, cos, applyCos }) {
   const el = (id) => document.getElementById(id);
   const overlay = el('overlay');
   const stateEl = el('state');
@@ -248,9 +250,56 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     });
   }
 
+  // S13: панель «Косметика»
+  const cosPanel = el('cosPanel');
+  const cosBox = el('cosBox');
+  function renderCosPanel() {
+    if (!cosPanel) return;
+    const t = cosPanel.querySelector('.t');
+    if (t) t.textContent = 'Косметика';
+    const body = cosPanel.querySelector('.body');
+    if (!body) return;
+    const rows = [];
+    const groups = ['limbs','ghost','trail'];
+    for (const g of groups) {
+      const items = COSMETICS[g];
+      const title = g === 'limbs' ? 'Руки и ноги' : g === 'ghost' ? 'Призрак' : 'След зипа';
+      rows.push(`<h3>${title}</h3>`);
+      for (const item of items) {
+        const owned = owned(item.price, ach);
+        const selected = cos[g] === item.id;
+        rows.push(`<button class="chip ${owned ? 'owned' : 'locked'} ${selected ? 'selected' : ''}" data-group="${g}" data-id="${item.id}" ${owned ? '' : ' disabled'}>${item.name}${owned ? '' : ` — ачивка: ${item.price ? (ACH_META[item.price]?.title || item.price) : ''}`}</button>`);
+      }
+    }
+    body.innerHTML = rows.join('');
+  }
+  function bindCosPanel() {
+    if (!cosBox || !cosPanel) return;
+    cosPanel.querySelector('.close')?.addEventListener('click', () => cosPanel.classList.add('hidden'));
+    cosBox.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('input, button, details, summary, label, a')) return;
+      cosPanel.classList.remove('hidden');
+      renderCosPanel();
+    });
+    cosPanel.addEventListener('click', (e) => {
+      const chip = e.target.closest('button[data-group]');
+      if (!chip) return;
+      const g = chip.dataset.group;
+      const id = chip.dataset.id;
+      const item = find(g, id);
+      if (!item) return;
+      if (!owned(item.price, ach)) return;
+      cos[g] = id;
+      save(cos);
+      applyCos();
+      renderCosPanel();
+    });
+  }
+
   // клик по оверлею захватывает мышь, но не по полям и кнопкам
   function bindOverlay() {
     bindAchPanel();
+    bindCosPanel();
     overlay.addEventListener('click', (e) => {
       if (e.target && e.target.closest && e.target.closest('input, button, details, summary, label, a')) return;
       audio.unlock();
@@ -441,6 +490,7 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     localStorage.removeItem('redline.top');
     localStorage.removeItem('redline.ghost');
     session.best = {}; session.top = {}; session.ghosts = {}; session.ghost = null;
+    localStorage.removeItem('redline.cos');
   }
 
   function showDuelInvite(m) {
@@ -490,7 +540,7 @@ export function createUI({ world, player, session, net, input, audio, opts, rend
     isMuted: () => muted, setMuted, toggleMute, updateRoom, updateRecLink, updateMyRuns, updateDay, beaconLine, chalLine,
     toast, bindFinActions, bindNick, bindCopyLink, bindOverlay, initOpts, applyOpts,
     showSplit, showFinish, renderFinish, hideRunUI, restart, updateHud, updateFps, resetRecords,
-    achLine, achPanel, hideAchPanel, bindAchPanel, showNewAchievements,
+    achLine, achPanel, hideAchPanel, bindAchPanel, bindCosPanel, showNewAchievements,
     showDuelInvite, hideDuelInvite, showDuelHud, updateDuelHud, hideDuelHud, updateDuelStats, setDuelStats,
     get lastFinish() { return lastFinish; },
     updateStyleBest,

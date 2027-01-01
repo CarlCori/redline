@@ -18,6 +18,7 @@ import { Achievements, ACH_IDS } from './achievements.js';
 import { createUI } from './ui.js';
 import { createSceneRig, applyTod } from './scene.js';
 import { createLimbs } from './limbs.js';
+import { COSMETICS, DEFAULT, load, save, find, paletteFor, owned, valid, toastFor } from './cosmetics.js';
 import { Style } from './style.js';
 import { Tutorial } from './tutorial.js';
 import { aimAt, lerpYaw } from './aim.js';
@@ -37,6 +38,23 @@ const { renderer, scene, camera, sun } = rig;
 const limbs = createLimbs(camera);
 scene.add(camera); // риг viewmodel должен быть в сцене
 limbs.setVisible(opts.limbs !== false);
+
+// S13: косметика — палитры, цвет призрака, след зипа
+const cos = valid(load(), ach);
+const applyCos = () => {
+  const pal = paletteFor(cos.limbs);
+  if (pal) limbs.applyPalette(pal);
+  const g = find('ghost', cos.ghost);
+  if (g) {
+    ghostAv.group.traverse((o) => {
+      if (o.material) o.material.color.setHex(g.color);
+    });
+  }
+  if (cos.trail !== 'off') {
+    // trail создан ниже (в loop)
+  }
+};
+applyCos();
 
 // ---------------- мир и игрок ----------------
 
@@ -144,7 +162,7 @@ let wasRunOn = false;
 let leaderGhost = null;
 net.requestGhost(session.world.route, session.seed());
 
-const ui = createUI({ world, player, session, net, input, audio, opts, renderer, sun, nav });
+const ui = createUI({ world, player, session, net, input, audio, opts, renderer, sun, nav, ach, cos, applyCos });
 
 // миникарта: радар с центром на игроке, обновляется 10 раз в секунду
 const minimap = createMinimap(world, document.getElementById('minimap'));
@@ -285,7 +303,20 @@ session.onSplit = (s) => { ui.showSplit(s); };
 ach.onReport = (id) => { if (net.status === 'online') net.sendAchievement(id); };
 ach.onUnlock = ({ id, title }) => {
   if (!ui.isMuted()) audio.play('cp', 0.5);
-  ui.toast(`🏆 Ачивка: ${title}`, 2500);
+  const cos = valid(load(), ach);
+  const newItems = [];
+  for (const g of ['limbs','ghost','trail']) {
+    for (const item of COSMETICS[g]) {
+      if (item.price === id) newItems.push(item.name);
+    }
+  }
+  const toast = newItems.length ? `🏆 Ачивка: ${title} · 🎁 ${newItems.join(', ')}` : `🏆 Ачивка: ${title}`;
+  ui.toast(toast, 2500);
+  // применить косметику сразу после ачивки
+  const c = valid(load(), ach);
+  cos.limbs = c.limbs; cos.ghost = c.ghost; cos.trail = c.trail;
+  applyCos();
+  save(cos);
 };
 
 session.onFinish = ({ time, best, record, splits, top, placement, medal }) => {
@@ -637,6 +668,40 @@ function loop(now) {
     const r = style.land(0, true);
     if (r) ui.toast(`+${r.points} ПРИЗЕМЛЕНИЕ ×${r.mult}`, 1800);
     ach.note('style', { score: style.score, combo: style.combo });
+  }
+
+  // S13: след зипа — THREE.Line из последних точек, гаснет через 0.3 с
+  // S13: след зипа — THREE.Line из последних точек, гаснет через 0.3 с
+  const trail = cos.trail === 'spark' ? (scene.getObjectByName('zipTrail') || null) : null;
+  if (cos.trail === 'spark') {
+    if (!trail) {
+      trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffd27f }));
+      trail.name = 'zipTrail';
+      trail._pts = [];
+      trail._t = 0;
+      scene.add(trail);
+    }
+    if (player.state === 'zip' && player.zip) {
+      const p = player.zip.zip.a.clone().addScaledVector(player.zip.zip.dir, player.zip.t * player.zip.zip.len);
+      trail._pts.push(p);
+      if (trail._pts.length > 20) trail._pts.shift();
+      trail._t = 0;
+    } else {
+      trail._t += dt;
+      if (trail._t > 0.3) trail._pts = [];
+    }
+    if (trail._pts.length > 0) {
+      const arr = [];
+      for (const p of trail._pts) { arr.push(p.x, p.y, p.z); }
+      trail.geometry = new THREE.BufferGeometry();
+      trail.geometry.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+      trail.visible = true;
+    } else {
+      trail.visible = false;
+    }
+  } else {
+    const t = scene.getObjectByName('zipTrail');
+    if (t) { scene.remove(t); }
   }
 
   // S6: бег по стене — накопление подъёма
