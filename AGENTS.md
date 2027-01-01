@@ -8,6 +8,9 @@ Local model: Neutrino-2 (`fermion serve`, context 131 072; freehand compacts at 
 - Make edits with small commands (under ~4 KB per bash call). For big files, patch with `python3 - <<'EOF'` in several short calls or append in pieces; never rewrite a whole file in one heredoc.
 - One tool call per message when possible; put the reasoning summary in `content`, not in the command.
 - After edits: `npx vite build 2>&1 | tail -5` and `node test/smoke.mjs 2>&1 | tail -20`.
+- `test/smoke.mjs` ends with its summary line and `process.exit(failures === 0 ? 0 : 1)` — literally the LAST
+  lines of the file, after ALL test blocks. An early exit silently skips everything below it (S10/S11 blocks
+  sat after the old exit and never ran). `node test/smoke.mjs` must exit non-zero on failures.
 - Do not re-read files you already know; trust `src/` layout: main.js, input.js, player.js, world.js, test/smoke.mjs.
 
 ## Не буксовать (важно, 29.12)
@@ -20,6 +23,11 @@ Local model: Neutrino-2 (`fermion serve`, context 131 072; freehand compacts at 
   (не grep/sed/cat). Сначала правка, потом чтение нужного куска.
 - Одну и ту же команду/чтение не повторять дважды: на второй попытке меняй подход, на третьей — пиши,
   что застрял, и пробуй другое.
+- **Ответ без вызова инструмента = конец хода, сессия встаёт на промпт.** Решил «сейчас сделаю» —
+  вызывай инструмент в ЭТОМ ЖЕ ответе. Частый сбой (01.01, дважды): модель пишет разбор на 2–3 тыс.
+  токенов и фразу «I'll do that now», но без tool-call → freehand считает ход завершённым, владельцу
+  приходится писать «Продолжай». Длинный текстовый отчёт/объяснение — только в конце спринта (или когда
+  владелец прямо спрашивает, а не просит делать).
 - Числа/списки из ТЗ — брать из одного места: реестр ачивок — `CARD.md` и `DECISIONS.md`
   (30 id: 26 из `s6-achievements.md` + 4 дуэльных из `s7-duels.md`), цифра «28» в `tz/README.md` — устаревшая ошибка.
 
