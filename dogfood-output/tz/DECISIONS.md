@@ -26,3 +26,6 @@
 - HUD стиль скрыт в забеге/при pause.
 - Achievements: style_1000, style_combo5.
 - **01.01** · S12 (70b2e26) — туториал: чистая машина состояний (`src/tutorial.js`), localStorage `redline.tutorial`, 4 шага (Space/C/W/E); `src/aim.js` — `aimAt`/`lerpYaw`; `KeyF` — лейт-aim на чекпоинт; `tutorial_done` ачивка · `src/tutorial.js`, `src/aim.js`, `src/main.js`, `src/ui.js`, `src/player.js`, `src/input.js`, `index.html`, `src/achievements.js`, `test/smoke.mjs`
+- **01.01** · S10–S12 (8e82979, 923a852, 70b2e26) были закоммичены, но **не запушены** (`origin/main` отставал на 6 коммитов) → CI молчал, прод отдавал старую сборку. Правило: после коммита спринта `git push origin main` (AGENTS.md, HANDOFF.md); пуш 01.01 → CI на 933497e зелёный за 32 с
+- **01.01** · Прод обновлён: `dist/` → `/var/www/redline/` (assets с `--delete`), `relay.mjs` + `protocol.js` → `~/redline-server/`, `sudo systemctl restart redline-relay`; живой бандл `index-Cm6f3zRJ.js` содержит `redline.tutorial`, `duel_win`, `day_top`, `style_combo`, `medal_gold`
+- **01.01** · Полный тест после S12: `vite build` ok, `smoke.mjs` 327 PASS / 0 FAIL (7,8 с), `challenges.mjs` ok, `fuzz.mjs 5` — 0 нарушений; hooks self-test 22/22

@@ -6,7 +6,8 @@
 
 ## Закрыть спринт (в старой сессии)
 
-1. Коммит: `sprint S<N>: <тема>` (как обычно).
+1. Коммит: `sprint S<N>: <тема>` (как обычно) и сразу **`git push origin main`** — CI и прод смотрят только
+   на `origin/main`; `git status -sb` не должен показывать `ahead`.
 2. `dogfood-output/tz/PROGRESS-S<N>.md` — финальная версия: `[x] Сделано` / `Блокировано` /
    **Следующие 3 шага** (если остались) с файлами и строками.
 3. `dogfood-output/tz/DECISIONS.md` — по одной строке на принятое в спринте решение.
@@ -30,3 +31,19 @@
   патчи `~/freehand-patches.py` + `~/fermion-patches.py` (переприменять после апгрейда freehand/fermion — нужен рестарт процесса).
 - Фермион не перезапускать посреди хода (freehand ждёт его ~1 с и падает с «No answer from 127.0.0.1»).
 - Замеры «до/после»: `python3 ~/freehand-metrics/ctx_metrics.py --json <файл>` (по последней сессии; `--since 'YYYY-MM-DD HH:MM'`).
+
+## Деплой прода (фронт + релей, вручную с ноута)
+
+Ключ: `~/Documents/cloud-ru/id_rsa` (права 600 нужны — копировать в scratch), хост `user1@176.108.248.33`.
+Как сделано 01.01 (S12):
+```
+cd ~/redline && npm run build
+KEY=~/.hermes/cache/scratch/cloudru_key; H=user1@176.108.248.33
+rsync -avz --delete -e "ssh -i $KEY -o IdentitiesOnly=yes" dist/assets/ $H:/var/www/redline/assets/
+rsync -avz -e "ssh -i $KEY -o IdentitiesOnly=yes" dist/index.html dist/records.html $H:/var/www/redline/
+scp -i $KEY -o IdentitiesOnly=yes server/relay.mjs $H:~/redline-server/server/relay.mjs
+scp -i $KEY -o IdentitiesOnly=yes src/protocol.js $H:~/redline-server/src/protocol.js
+ssh -i $KEY -o IdentitiesOnly=yes $H 'sudo -n systemctl restart redline-relay'
+```
+Проверка: `curl -s https://wolrd-in-a-window.corwin-lab.ru/redline/ | grep -o 'assets/index-[^"]*\.js'` —
+в новом бандле должны быть приметы нового спринта (напр. `redline.tutorial`), `…/redline/api/health` → `{"ok":true,…}`.
